@@ -1,0 +1,18 @@
+[
+  {
+    "name": "coder",
+    "id": "qwen3-coder-next",
+    "url": "https://tokens.therixai.com/v1",
+    "keyEnv": "FACTORY_THERIX_KEY",
+    "maxTokens": 8192,
+    "free": true
+  },
+  {
+    "name": "super120",
+    "id": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+    "url": "https://integrate.api.nvidia.com/v1",
+    "keyEnv": "NVIDIA_API_KEY",
+    "maxTokens": 16384,
+    "params": { "temperature": 1, "top_p": 0.95, "chat_template_kwargs": { "enable_thinking": true } }
+  }
+]

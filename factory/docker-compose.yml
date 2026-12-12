@@ -10,14 +10,20 @@ services:
     restart: unless-stopped
     environment:
       FACTORY_THERIX_KEY: ${FACTORY_THERIX_KEY:-}
+      NVIDIA_API_KEY: ${NVIDIA_API_KEY:-}
       FACTORY_GH_TOKEN: ${FACTORY_GH_TOKEN:-}
       TARGET_REPO: ${TARGET_REPO:-}
+      # Factory Floor heartbeat. Leave the URL empty until the real run starts.
+      FACTORY_FLOOR_URL: ${FACTORY_FLOOR_URL:-}
+      FACTORY_FLOOR_TOKEN: ${FACTORY_FLOOR_TOKEN:-}
+      FACTORY_DEPLOY_URL: ${FACTORY_DEPLOY_URL:-}
+      FACTORY_MANUAL_INTERVENTIONS: ${FACTORY_MANUAL_INTERVENTIONS:-0}
       DATABASE_URL: postgres://app:app@db:5432/app
     ports:
+      - "127.0.0.1:8080:8080"
       - "127.0.0.1:4000:4000"
     volumes:
       - ./.factory/log:/data/log
-      - ./.factory/sessions:/home/factory/.codex/sessions
       - workspaces:/data/workspaces
     depends_on:
       db:

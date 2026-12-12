@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>token_burners factory</title>
+<style>
+  :root { color-scheme: light dark; --line: #8884; }
+  body { font: 15px/1.5 system-ui, sans-serif; max-width: 1000px; margin: 0 auto; padding: 16px; }
+  h1 { font-size: 1.4rem; margin: 0 0 12px; }
+  h2 { font-size: 1rem; margin: 20px 0 6px; }
+  textarea { width: 100%; box-sizing: border-box; min-height: 110px; font: inherit; padding: 8px; }
+  button { font: inherit; padding: 6px 16px; margin-top: 6px; cursor: pointer; }
+  dl { display: grid; grid-template-columns: max-content 1fr; gap: 2px 16px; margin: 0; }
+  dt { opacity: .7; } dd { margin: 0; }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; }
+  th, td { border: 1px solid var(--line); padding: 4px 8px; text-align: left; }
+  pre { height: 420px; overflow: auto; border: 1px solid var(--line); padding: 8px; font-size: 12px; white-space: pre-wrap; word-break: break-word; }
+  .question { border: 1px solid var(--line); padding: 8px; margin-bottom: 8px; }
+  .question p { white-space: pre-wrap; margin: 4px 0; }
+</style>
+</head>
+<body>
+<h1>token_burners factory</h1>
+
+<form id="prompt-form">
+  <label for="prompt">What should the factory build? The first line becomes the title.</label>
+  <textarea id="prompt" required></textarea>
+  <button type="submit">Start</button>
+  <span id="notice" role="status"></span>
+</form>
+
+<h2>Status</h2>
+<dl>
+  <dt>Status</dt><dd id="status">-</dd>
+  <dt>Stage</dt><dd id="stage">-</dd>
+  <dt>Now</dt><dd id="now">-</dd>
+  <dt>Progress</dt><dd id="progress">-</dd>
+  <dt>Tests</dt><dd id="tests">-</dd>
+</dl>
+
+<section id="questions" aria-live="polite"></section>
+
+<h2>Models</h2>
+<table>
+  <thead><tr><th scope="col">Model</th><th scope="col">Role</th><th scope="col">Key</th><th scope="col">Calls</th><th scope="col">Input tokens</th><th scope="col">Output tokens</th></tr></thead>
+  <tbody id="models"></tbody>
+</table>
+
+<h2>Log <small id="log-name"></small></h2>
+<pre id="log" tabindex="0" aria-label="Session log"></pre>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const send = async (path, body) => {
+  const res = await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error);
+  return data;
+};
+
+$("prompt-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const button = event.target.querySelector("button");
+  button.disabled = true;
+  try {
+    const { number } = await send("/api/prompt", { text: $("prompt").value });
+    $("notice").textContent = `Queued as issue #${number}.`;
+    $("prompt").value = "";
+  } catch (error) {
+    $("notice").textContent = error.message;
+  }
+  button.disabled = false;
+});
+
+let shownQuestions = "";
+function showQuestions(paused) {
+  const key = JSON.stringify(paused);
+  if (key === shownQuestions) return; // do not wipe an answer being typed
+  shownQuestions = key;
+  $("questions").replaceChildren(...paused.map(({ number, title, question }) => {
+    const box = document.createElement("form");
+    box.className = "question";
+    const heading = document.createElement("strong");
+    heading.textContent = `The factory needs you: #${number} ${title}`;
+    const text = document.createElement("p");
+    text.textContent = question;
+    const answer = document.createElement("textarea");
+    answer.required = true;
+    answer.setAttribute("aria-label", `Answer for issue ${number}`);
+    const button = document.createElement("button");
+    button.textContent = "Send answer";
+    box.append(heading, text, answer, button);
+    box.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      button.disabled = true;
+      try {
+        await send("/api/answer", { number, text: answer.value });
+        button.textContent = "Sent";
+      } catch (error) {
+        button.textContent = error.message;
+        button.disabled = false;
+      }
+    });
+    return box;
+  }));
+}
+
+function showModels(models) {
+  $("models").replaceChildren(...models.map((m) => {
+    const row = document.createElement("tr");
+    const cells = [`${m.name}: ${m.model}`, m.role, m.ready ? "set" : `missing ${m.keyEnv}`, m.llm_calls, m.input_tokens + m.cache_read_tokens, m.output_tokens];
+    row.append(...cells.map((value) => {
+      const cell = document.createElement("td");
+      cell.textContent = typeof value === "number" ? value.toLocaleString() : value;
+      return cell;
+    }));
+    return row;
+  }));
+}
+
+let offset = 0;
+async function refresh() {
+  try {
+    const { run, tests, models, logFile } = await (await fetch("/api/state")).json();
+    $("status").textContent = run.status || "starting";
+    $("stage").textContent = run.stage || "-";
+    $("now").textContent = run.now || "-";
+    $("progress").textContent = run.progress ? `${run.progress.done} of ${run.progress.total} done` : "-";
+    $("tests").textContent = tests ? `${tests.passed} passed, ${tests.failed} failed` : "-";
+    $("log-name").textContent = logFile;
+    showQuestions(run.paused || []);
+    showModels(models);
+    const chunk = await (await fetch(`/api/log?offset=${offset}`)).json();
+    offset = chunk.offset;
+    if (chunk.text) {
+      const pre = $("log");
+      const atBottom = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 30;
+      pre.textContent = (pre.textContent + chunk.text).slice(-200000);
+      if (atBottom) pre.scrollTop = pre.scrollHeight;
+    }
+  } catch {
+    $("status").textContent = "factory unreachable";
+  }
+  setTimeout(refresh, 2000);
+}
+refresh();
+</script>
+</body>
+</html>
