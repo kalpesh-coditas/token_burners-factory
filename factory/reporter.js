@@ -7,9 +7,9 @@ const { log } = require("./log.js");
 const { usageByModel, MODELS } = require("./agent.js");
 
 const DATA = process.env.FACTORY_DATA || "/data";
-const STAGES = ["plan", "build", "merge", "ship"];
+const STAGES = ["analyze", "plan", "build", "qa", "merge + ship"];
 const TICK = Number(process.env.FACTORY_REPORT_TICK_MS || 5000);
-const BEAT = Number(process.env.FACTORY_REPORT_BEAT_MS || 60_000);
+const BEAT = Number(process.env.FACTORY_REPORT_BEAT_MS || 15_000);
 const base = (process.env.FACTORY_FLOOR_URL || "").replace(/\/+$/, "");
 const URL_ = base && (base.endsWith("/v1/events") ? base : `${base}/v1/events`);
 
@@ -35,7 +35,9 @@ async function agents() {
   }
 }
 
-async function post(event) {
+async function post(event, retry = true) {
+  // Another sender on this token replaces the server's stage list, so ours goes in front of every event.
+  if (retry && event.type !== "pipeline") await post({ type: "pipeline", stages: STAGES, stage: event.stage }, false);
   let code = "dry-run";
   if (URL_) {
     try {
@@ -54,18 +56,21 @@ async function post(event) {
     fs.appendFileSync(path.join(DATA, "log", "status.log"), `${new Date().toISOString()} [${code}] ${JSON.stringify(event)}\n`);
   } catch {}
   log("heartbeat", `${event.type} ${event.status || ""} ${event.now || ""} [${code}]`);
+  // The server can hold another stage list for this token (another sender): send ours again, then this event.
+  if (retry && code.includes("not in your stages") && (await post({ type: "pipeline", stages: STAGES, stage: event.stage }, false))) {
+    return post(event, false);
+  }
   return code === "202" || code === "dry-run";
 }
 
 async function main() {
   let { doneSent = false } = json("reporter.json", {});
-  let started = false, last = 0, key = "";
+  let last = 0, key = "";
   for (;;) {
     try {
       const run = json("manager.json", {});
       const status = run.status || "waiting_on_human";
-      const stage = run.stage || "plan";
-      if (!started) started = await post({ type: "pipeline", stages: STAGES, stage });
+      const stage = run.stage || "analyze";
       const beat = {
         type: "heartbeat",
         stage,

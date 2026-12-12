@@ -75,6 +75,9 @@ R = `/repos/{{ issue.native_ref.repo }}`
 
 ## Stack (required)
 
+This section is for a new app. If the repository already has code, keep its stack, tools, layout and CI, and add a
+CI workflow only if it has none. The rules about your own database and ports still apply.
+
 - Node.js 22, pnpm 10, pnpm workspace with two apps: `apps/web` and `apps/api`
 - API: Fastify 5, Drizzle ORM, Zod, JWT sign-in, PostgreSQL 17
 - Web: React 19, Vite 7, React Router 7, TanStack Query 5, shadcn/ui
@@ -108,15 +111,19 @@ inserts, and is safe to run twice. Set `fileParallelism: false` for API tests. C
    foundation (workspace, both apps, database, auth, seed, compose, CI) with label `factory`; the others are
    independent features with label `factory-waiting`, so they can be built in parallel afterwards. Then comment
    the list, close this issue and stop.
-4. Make the change. Add or update tests.
-5. `pnpm install`, then type check, tests and build. All must pass.
+4. Make the change. QA is steps 5 to 7: build and test.
+5. Write Vitest tests for what was asked: every acceptance criterion needs at least one test that fails if it is not
+   met, named after it, including its error cases (invalid input, not signed in, another user's data). A placeholder
+   or "it renders" test does not count. If the repository has no test runner, add Vitest; if it already uses another
+   one, or is not JavaScript, use its own. Then `pnpm install`, type check, run the tests and build. All must pass.
 6. Check the changed screens in a real browser. Put Playwright tests in `apps/web/e2e/*.e2e.ts`, headless Chromium.
    In `playwright.config.ts` set `testDir: 'e2e'`, `testMatch: '**/*.e2e.ts'` and two `webServer` entries (API, web)
    using the ports above, each with `url`, `timeout: 120_000`, `reuseExistingServer: false`. Playwright starts and
    stops them. Fail on any console error or `pageerror`. Browsers are installed: do not run `playwright install`.
 7. Review your own `git diff origin/main` against each acceptance criterion; fix bugs, missing validation and secrets.
 8. Write the context file `.factory-context/issue-{{ issue.id }}.md`: what you changed and why, the files you
-   touched, decisions others must keep (routes, schema, names), and how to verify. It is used to resolve conflicts.
+   touched, decisions others must keep (routes, schema, names), which test covers each acceptance criterion, and how
+   to verify. It is used to resolve conflicts.
 9. Make sure `.gitignore` covers `node_modules`, `dist`, `.env`, `test-results` and `playwright-report`. Commit,
    `git fetch && git merge origin/main`, then `git push -u origin issue-{{ issue.id }}`. Never force push.
 10. Run `ci-wait`. Exit 0: green. Exit 1: it prints the failing log; fix and push again, at most 2 times, then ask.

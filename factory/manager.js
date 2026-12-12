@@ -3,7 +3,7 @@
 // with the context files, removes those files at the end, and records the run's state for reporter.js.
 const fs = require("node:fs");
 const path = require("node:path");
-const { runAgent, runCommand } = require("./agent.js");
+const { runAgent, runCommand, usage } = require("./agent.js");
 const logger = require("./log.js");
 
 const REPO = process.env.TARGET_REPO;
@@ -27,6 +27,15 @@ function save() {
   fs.writeFileSync(STATE_FILE, JSON.stringify(state, null, 1));
 }
 const log = (text) => logger.log("manager", text);
+const PHASES = ["analyze", "plan", "build", "qa"];
+// Written by the issue's agent (agent.js).
+function phaseOf(number) {
+  try {
+    return PHASES.indexOf(JSON.parse(fs.readFileSync(path.join(DATA, "log", "phase", `GH-${number}.json`), "utf8")));
+  } catch {
+    return 0;
+  }
+}
 
 async function github(method, url, body) {
   const res = await fetch(`${API}/repos/${REPO}${url}`, {
@@ -178,21 +187,86 @@ async function symphony() {
   }
 }
 
+// "Reset everything" on the web page: every file, database and counter of earlier runs.
+async function wipe() {
+  const logs = path.dirname(logger.file);
+  const old = /^(session(-\d{8}-\d{6})?\.log|status\.log|tests\.json|reporter\.json|usage|transcripts|phase)$/;
+  const remove = (dir, name) => fs.rmSync(path.join(dir, name), { recursive: true, force: true });
+  for (const name of fs.readdirSync(logs)) if (old.test(name) && name !== path.basename(logger.file)) remove(logs, name);
+  fs.truncateSync(logger.file);
+  for (const dir of ["workspaces", "manager"].map((d) => path.join(DATA, d))) {
+    if (fs.existsSync(dir)) for (const name of fs.readdirSync(dir)) remove(dir, name);
+  }
+  usage.models = {}; // or this process writes its old totals back
+  const dropped = await sh(`export PGPASSWORD=app; psql -h db -U app -d app -Atc "select datname from pg_database where datname ~ '^issue_[0-9]+$'" | xargs -r -n1 dropdb -h db -U app --force`, DATA);
+  if (!dropped.ok) log(`could not drop the issue databases: ${dropped.out}`);
+}
+
+// "Start as new run" and "Reset everything" on the web page: close the previous run's open work, then file the
+// new request or wipe the run data. Merged code and branches stay. If GitHub fails, the request file stays and
+// the next cycle retries. Returns true while a reset is waiting for agents to stop.
+async function newRun() {
+  const file = path.join(DATA, "log", "new-run.json");
+  if (!fs.existsSync(file)) return;
+  const request = JSON.parse(fs.readFileSync(file, "utf8"));
+  const must = async (method, url, body) => {
+    const res = await github(method, url, body);
+    if (!res.ok) throw new Error(`new run: GitHub ${res.status} on ${method} ${url}: ${res.data?.message}`);
+    return res.data;
+  };
+  const pulls = await read("/pulls?state=open&base=main&per_page=100");
+  for (const pr of pulls.filter((p) => /^issue-\d+$/.test(p.head.ref) && p.head.repo?.full_name === REPO)) {
+    await must("PATCH", `/pulls/${pr.number}`, { state: "closed" });
+  }
+  for (const issue of await read("/issues?state=open&per_page=100")) {
+    const ours = labels(issue).filter((l) => l.startsWith("factory"));
+    if (issue.pull_request || issue.state !== "open" || (!ours.length && !state.seen.includes(issue.number))) continue;
+    await must("PATCH", `/issues/${issue.number}`, { state: "closed", state_reason: "not_planned" });
+    await relabel(issue.number, ours);
+  }
+  if (request.reset && (await symphony()).counts.running) {
+    state.now = "Reset: waiting for the agents to stop";
+    return true;
+  }
+  const created = !request.reset && (await must("POST", "/issues", { ...request, labels: ["factory"] }));
+  // What people did by hand still counts towards this factory's total, except after a reset.
+  const carried = request.reset ? 0 : (state.interventions || 0) + (state.seen.length ? 1 : 0);
+  if (request.reset) await wipe();
+  fs.rmSync(file);
+  for (const key of Object.keys(state)) delete state[key];
+  Object.assign(state, { startedAt: new Date().toISOString(), seen: created ? [created.number] : [], merged: [], attempts: {}, finished: false, carried });
+  fs.rmSync(path.join(DATA, "log", "tests.json"), { force: true });
+  log(created ? `new run -> issue #${created.number}: ${request.title}` : "reset: all previous run data removed");
+}
+
 async function cycle() {
-  const issues = (await read("/issues?state=all&per_page=100&sort=updated")).filter((i) => !i.pull_request);
+  if (await newRun()) return;
+  const issues =(await read("/issues?state=all&per_page=100&sort=updated")).filter((i) => !i.pull_request);
   const open = issues.filter((i) => i.state === "open");
   const mine = (i) => labels(i).some((l) => l.startsWith("factory"));
   for (const issue of open.filter(mine)) if (!state.seen.includes(issue.number)) state.seen.push(issue.number);
 
+  // Stop and Resume on the web page. Agents only work on issues labelled `factory`, so moving the label stops them.
+  const stopped = fs.existsSync(path.join(DATA, "log", "stopped"));
+  if (stopped && !state.stopped) state.stops = (state.stops || 0) + 1;
+  state.stopped = stopped;
+  const [from, to] = stopped ? ["factory", "factory-stopped"] : ["factory-stopped", "factory"];
+  for (const issue of open.filter((i) => labels(i).includes(from))) {
+    await relabel(issue.number, [from], to);
+    issue.labels = [...issue.labels.filter((l) => l.name !== from), { name: to }];
+    // A resumed issue gets its full number of runs again (the counter is in WORKFLOW.md).
+    if (!stopped) fs.rmSync(path.join(DATA, "workspaces", `GH-${issue.number}`, ".git", "factory-runs"), { force: true });
+  }
+
   // Foundation first: waiting issues start once nothing else is in flight.
-  const active = open.filter((i) => labels(i).includes("factory") || labels(i).includes("factory-review"));
+  const active =open.filter((i) => labels(i).includes("factory") || labels(i).includes("factory-review"));
   const waiting = open.filter((i) => labels(i).includes("factory-waiting"));
-  if (!active.length) for (const issue of waiting) await relabel(issue.number, ["factory-waiting"], "factory");
+  if (!active.length && !stopped) for (const issue of waiting) await relabel(issue.number, ["factory-waiting"], "factory");
 
   const pulls = (await read("/pulls?state=open&base=main&per_page=100&sort=created&direction=asc"))
     .filter((p) => /^issue-\d+$/.test(p.head.ref) && p.head.repo?.full_name === REPO);
   const { counts } = await symphony();
-  for (const pr of pulls) {
+  for (const pr of stopped ? [] : pulls) {
     // A worker still fixing its branch is not ready to merge.
     const issue = open.find((i) => i.number === Number(pr.head.ref.slice(6)));
     if (issue && !labels(issue).includes("factory-review")) continue;
@@ -208,7 +282,7 @@ async function cycle() {
   const comments = await read(`/issues/comments?since=${state.startedAt}&per_page=100`);
   const mineNumbers = (c) => state.seen.includes(Number(c.issue_url.split("/").pop()));
   const prompts = issues.filter((i) => state.seen.includes(i.number) && !i.body?.includes(MARK)).length;
-  state.interventions = comments.filter((c) => !c.body.includes(MARK) && mineNumbers(c)).length + Math.max(0, prompts - 1);
+  state.interventions = comments.filter((c) => !c.body.includes(MARK) && mineNumbers(c)).length + Math.max(0, prompts - 1) + (state.stops || 0) + (state.carried || 0);
 
   state.progress = { done: state.seen.length - unfinished.length, total: state.seen.length };
   // Issues that asked a question, shown on the web page.
@@ -222,8 +296,17 @@ async function cycle() {
     : paused || !state.seen.length ? "waiting_on_human"
     : counts.retrying && !counts.running && !pulls.length ? "blocked"
     : "working";
-  state.stage = done ? "ship" : pulls.length ? "merge" : counts.running || state.merged.length ? "build" : "plan";
-  if (done) state.now = `Shipped ${state.merged.length} pull requests`;
+  if (stopped && !done) {
+    // The stage stays where it was.
+    state.status = "waiting_on_human";
+    state.paused = [];
+    state.now = "Stopped. Press Resume to continue";
+    return;
+  }
+  // The furthest phase any active issue has reached; once something is merged the project is at least building.
+  state.stage = done || pulls.length ? "merge + ship"
+    : PHASES[Math.max(state.merged.length ? 2 : 0, ...active.map((i) => phaseOf(i.number)))];
+  if (done)state.now = `Shipped ${state.merged.length} pull requests`;
   else if (paused) state.now = `Waiting for an answer on issue #${unfinished[0].number}`;
   else if (!state.seen.length) state.now = "Waiting for an issue";
   else if (!pulls.length) state.now = `Building: ${active.map((i) => i.title).join(", ")}`.slice(0, 200);

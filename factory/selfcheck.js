@@ -60,7 +60,7 @@ const start = (file, env) => {
 async function checkAgent(modelUrl) {
   const work = path.join(root, "GH-7");
   fs.mkdirSync(work);
-  const agent = start("agent.js", { FACTORY_MODEL_URL: modelUrl, FACTORY_THERIX_KEY: "secret-model-key", NVIDIA_API_KEY: "secret-nvidia-key", GITHUB_TOKEN: "secret-github-token" });
+  const agent = start("agent.js", { FACTORY_MODEL_FALLBACK_MS: "3000", FACTORY_MODEL_URL: modelUrl, FACTORY_THERIX_KEY: "secret-model-key", NVIDIA_API_KEY: "secret-nvidia-key", GITHUB_TOKEN: "secret-github-token" });
   const messages = [];
   const say = (m) => agent.stdin.write(`${JSON.stringify(m)}\n`);
   readline.createInterface({ input: agent.stdout }).on("line", (line) => {
@@ -74,8 +74,11 @@ async function checkAgent(modelUrl) {
   say({ id: 2, method: "thread/start", params: { cwd: work, dynamicTools: [{ name: "github_api", description: "x", inputSchema: { properties: {}, required: [] } }] } });
   script = [
     { tool: "write_file", args: { path: "a/b/c.txt", content: "hello" } },
-    { tool: "run_command", args: { command: "cat a/b/c.txt; echo; env | grep -c secret-; echo $DATABASE_URL $API_PORT; sleep 60 & echo ' Tests  1 failed | 4 passed (5)'" } },
+    { tool: "run_command", args: { command: "true # pnpm test" } },
+    { tool: "run_command", args: { command: "cat a/b/c.txt;echo; env | grep -c secret-; echo $DATABASE_URL $API_PORT; sleep 60 & echo ' Tests  1 failed | 4 passed (5)'" } },
     { tool: "github_api", args: { method: "POST", path: "/repos/me/app/issues/7/comments", body: { body: "Question?" } } },
+    { tool: "github_api", args: { method: "POST", path: "/repos/me/app/pulls", body: '{"title":"t"}' } },
+    { tool: "github_api", args: { method: "POST", path: "/repos/me/app/pulls" } },
     { text: "finished" },
   ];
   say({ id: 3, method: "turn/start", params: { input: [{ type: "text", text: "go" }] } });
@@ -84,16 +87,20 @@ async function checkAgent(modelUrl) {
   assert.equal(fs.readFileSync(path.join(work, "a/b/c.txt"), "utf8"), "hello");
   const output = modelRequests.at(-1).messages.findLast((m) => m.role === "tool" && m.content.startsWith("exit")).content;
   assert.match(output, /hello\n0\npostgres:\/\/app:app@db:5432\/issue_7 3007/, "secrets hidden, own database and port");
+  assert.equal(JSON.parse(fs.readFileSync(path.join(DATA, "log/phase/GH-7.json"))), "qa", "phase follows the agent");
   const call = messages.find((m) => m.method === "item/tool/call");
   assert.match(call.params.arguments.body.body, /<!-- factory -->/);
+  const sent = messages.filter((m) => m.method === "item/tool/call");
+  assert.deepEqual(sent.slice(1).map((m) => m.params.arguments.body), [{ title: "t" }], "a text body becomes an object; no body sends nothing");
+  assert.match(modelRequests.at(-1).messages.findLast((m) => m.role === "tool").content, /`body` is missing/);
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(DATA, "log/tests.json"))), { passed: 4, failed: 1 });
   assert.ok(messages.some((m) => m.method === "thread/tokenUsage/updated"));
 
-  script = [{ http: 400 }, { text: "from the fallback" }];
+  script = [{ http: 503 }, { http: 503 }, { text: "from the fallback" }];
   say({ id: 3, method: "turn/start", params: { input: [{ type: "text", text: "again" }] } });
   await until("the fallback turn", () => turns().length === 2);
   assert.equal(turns()[1].params.turn.status, "completed");
-  assert.match(modelRequests.at(-1).model, /nemotron/);
+  assert.deepEqual(modelRequests.slice(-3).map((r) => r.model.split("/")[0]), ["moonshotai", "moonshotai", "nvidia"], "kimi until it has failed long enough, then super120");
   assert.equal(modelRequests.at(-1).chat_template_kwargs.enable_thinking, true);
 
   script = [{ http: 400 }, { http: 400 }];
@@ -104,12 +111,13 @@ async function checkAgent(modelUrl) {
   console.log("ok agent: tools, hidden secrets, per-issue database, tests, usage, fallback model, failed turn");
 }
 
-// Five agents at once on the capped fallback model: never more than two requests in flight.
+// Five agents at once on a capped model: never more than three requests in flight.
 async function checkModelCap() {
-  let inFlight = 0, most = 0, served = 0;
+  let inFlight = 0, most = 0, served = 0, marked = 0;
   const slow = await serve(async (req, res) => {
     most = Math.max(most, ++inFlight);
     await sleep(700);
+    marked = Math.max(marked, fs.readdirSync(path.join(DATA, "live")).length);
     inFlight--;
     served++;
     res.writeHead(200, { "content-type": "text/event-stream" });
@@ -120,10 +128,23 @@ async function checkModelCap() {
   const codes = await Promise.all([1, 2, 3, 4, 5].map(() => new Promise((done) => spawn("node", ["-e", run], { env, stdio: "inherit" }).on("exit", done))));
   assert.deepEqual(codes, [0, 0, 0, 0, 0]);
   assert.equal(served, 5);
-  assert.equal(most, 2, "no more than two requests to super120 at once");
+  assert.equal(most, 3, "no more than three requests to kimi at once");
   assert.deepEqual(fs.readdirSync(path.join(DATA, "locks")), [], "slots released");
-  console.log("ok model cap: five agents, at most two super120 requests at once");
+  assert.deepEqual([marked, fs.readdirSync(path.join(DATA, "live"))], [3, []], "live marks follow requests");
+  console.log("ok model cap: five agents, at most three kimi requests at once");
   slow.server.close();
+
+  let asked = 0;
+  const hang = await serve((req, res) => {
+    if (++asked === 1) return; // never answers
+    res.writeHead(200, { "content-type": "text/event-stream" });
+    res.end(`data: ${JSON.stringify({ choices: [{ delta: { content: "ok" }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`);
+  });
+  const code = await new Promise((done) => spawn("node", ["-e", run], { env: { ...env, FACTORY_MODEL_URL: hang.url, FACTORY_MODEL_SILENT_MS: "500" }, stdio: "inherit" }).on("exit", done));
+  assert.deepEqual([code, asked], [0, 2], "a silent model is dropped and asked again");
+  console.log("ok hung model: dropped after silence and retried");
+  hang.server.closeAllConnections();
+  hang.server.close();
 }
 
 async function checkManagerAndUi(modelUrl) {
@@ -159,7 +180,10 @@ async function checkManagerAndUi(modelUrl) {
       pull = null;
       return send(res, 200, {});
     }
+    if (url === "/repos/other/app") return send(res, 200, { default_branch: "main", permissions: { push: true } });
+    if (url === "/repos/other/old") return send(res, 200, { default_branch: "master" });
     posted.push({ method: req.method, url, body });
+    if (url === "/repos/other/app/issues") return send(res, 201, { number: 1 });
     if (req.method === "POST" && url === "/issues") return send(res, 201, { number: 4 });
     if (issue && req.method === "POST" && url.endsWith("/labels")) issue.labels.push(...body.labels.map((name) => ({ name })));
     if (issue && req.method === "DELETE") issue.labels = issue.labels.filter((l) => !url.endsWith(`/labels/${l.name}`));
@@ -187,9 +211,12 @@ async function checkManagerAndUi(modelUrl) {
   manager.kill();
 
   const port = 18080;
-  start("ui.js", { ...env, FACTORY_UI_PORT: String(port) });
+  const factory = spawn("sleep", ["300"]); // stands in for the orchestrator
+  children.push(factory);
+  start("ui.js", { ...env, FACTORY_UI_PORT: String(port), FACTORY_MAIN_PID: String(factory.pid) });
   const base = `http://127.0.0.1:${port}`;
   await until("the web page", () => fetch(base).then((r) => r.ok, () => false));
+  assert.match(await (await fetch(`${base}/app.js`)).text(), /Project phases/, "React bundle served");
   const json = { "content-type": "application/json" };
   const post = (headers) => fetch(`${base}/api/prompt`, { method: "POST", headers, body: JSON.stringify({ text: "Build a thing\nwith detail" }) });
   assert.equal((await post(json)).status, 201);
@@ -199,12 +226,58 @@ async function checkManagerAndUi(modelUrl) {
   const rebound = await new Promise((r) => http.get({ port, path: "/api/log", headers: { host: "evil.example" } }, (res) => r(res.statusCode)));
   assert.equal(rebound, 403);
   const page = await (await fetch(`${base}/api/state`)).json();
-  assert.deepEqual(page.models.map((m) => [m.name, m.role, m.ready]), [["coder", "default", true], ["super120", "fallback, max 2 at once", false]]);
+  assert.deepEqual(page.models.map((m) => [m.name, m.role, m.ready]), [["kimi", "default, max 3 at once", false], ["super120", "fallback, max 3 at once", false], ...["deepseek", "glm", "muse", "qwen35b"].map((n) => [n, "fallback, max 3 at once", false]), ["coder", "fallback, max 3 at once", true]]);
   assert.ok(page.models[0].llm_calls > 0 && page.models[1].llm_calls > 0, "usage per model");
   const logged = await (await fetch(`${base}/api/log?offset=0`)).json();
   assert.match(logged.text, /\[manager\] merged pull request 9/);
   assert.match(logged.text, /\[ui\] new prompt -> issue #4/);
   console.log("ok web page: prompt creates an issue, cross-site requests refused, log served");
+
+  const use = (repo) => fetch(`${base}/api/prompt`, { method: "POST", headers: json, body: JSON.stringify({ text: "Make an app", repo }) });
+  for (const bad of ["not a repo", "other/app; rm -rf /", "other/old"]) assert.equal((await use(bad)).status, 400, bad);
+  assert.equal(fs.existsSync(path.join(DATA, "log/repo")), false);
+  assert.equal((await use("https://github.com/other/app.git")).status, 201);
+  assert.equal(posted.at(-1).url, "/repos/other/app/issues", "the request is filed in the new repo");
+  assert.equal(fs.readFileSync(path.join(DATA, "log/repo"), "utf8"), "other/app");
+  await until("the restart signal", () => factory.signalCode === "SIGTERM");
+  console.log("ok repo: link checked, request filed there, factory restarted");
+
+  const runs = await (await fetch(`${base}/api/runs`)).json();
+  assert.deepEqual(runs.map((r) => [r.file, r.current, r.merged, r.prompts]), [["session.log", true, 1, ["#4: Build a thing", "#1: Make an app"]]]);
+  const outside = await (await fetch(`${base}/api/log?file=../log/manager.json&offset=0`)).json();
+  assert.equal(outside.text.includes("startedAt"), false, "only session logs can be read");
+
+  issues[1].state = "open";
+  issues[1].labels = [{ name: "factory" }];
+  const again = start("manager.js", env);
+  const has = (name) => issues[1].labels.some((l) => l.name === name);
+  const press = (action) => fetch(`${base}/api/${action}`, { method: "POST", headers: json, body: "{}" });
+  assert.equal((await press("stop")).status, 200);
+  await until("stop", () => has("factory-stopped") && !has("factory") && state().now?.startsWith("Stopped"));
+  assert.equal((await press("resume")).status, 200);
+  await until("resume", () => has("factory") && !has("factory-stopped") && state().stopped === false);
+  console.log("ok stop and resume, previous runs listed");
+
+  assert.equal((await fetch(`${base}/api/new-run`, { method: "POST", headers: json, body: JSON.stringify({ text: "Start over" }) })).status, 202);
+  await until("the new run", () => state().seen?.join() === "4");
+  assert.equal(issues[1].state, "closed", "previous work discarded");
+  assert.equal(has("factory"), false);
+  assert.deepEqual(posted.findLast((p) => p.method === "POST" && p.url === "/issues").body, { title: "Start over", body: "Start over", labels: ["factory"] });
+  assert.ok(state().carried > 0 && state().merged.length === 0);
+  const after = await (await fetch(`${base}/api/runs`)).json();
+  assert.deepEqual(after.map((r) => [r.current, r.prompts]), [[true, ["#4: Start over"]], [false, ["#4: Build a thing", "#1: Make an app"]]]);
+  console.log("ok new run: previous work closed, old log kept, interventions carried over");
+
+  fs.mkdirSync(path.join(DATA, "workspaces", "GH-4"), { recursive: true });
+  assert.equal((await press("reset")).status, 202);
+  await until("the reset", () => state().seen?.length === 0 && !fs.existsSync(path.join(DATA, "log/new-run.json")), 60_000);
+  assert.deepEqual([state().merged, state().carried], [[], 0]);
+  for (const gone of ["log/usage", "log/transcripts", "log/tests.json", "workspaces/GH-4", "manager/main"]) {
+    assert.equal(fs.existsSync(path.join(DATA, gone)), false, `${gone} removed`);
+  }
+  assert.deepEqual((await (await fetch(`${base}/api/runs`)).json()).map((r) => [r.current, r.prompts]), [[true, []]]);
+  again.kill();
+  console.log("ok reset: previous runs, counters and workspaces removed");
   github.server.close();
 }
 
@@ -212,26 +285,38 @@ async function checkReporter() {
   const events = [];
   let mode = "ok";
   const floor = await serve((req, res, body) => {
-    events.push({ ...body, auth: req.headers.authorization });
+    events.push({ ...body, auth: req.headers.authorization, at: Date.now() });
     if (mode === "hang") return;
+    if (mode === "stages" && body.type !== "pipeline") {
+      mode = "ok";
+      events.at(-1).rejected = true;
+      return send(res, 400, { problems: ['stage "build" is not in your stages: ship'] });
+    }
     send(res, mode === "ok" ? 202 : 500, {});
   });
   const write = (status) => fs.writeFileSync(path.join(DATA, "log/manager.json"), JSON.stringify({ status, stage: status === "done" ? "ship" : "build", now: "x".repeat(300), progress: { done: 1, total: 2 } }));
   fs.rmSync(path.join(DATA, "log/reporter.json"), { force: true });
+  fs.mkdirSync(path.join(DATA, "log/usage"), { recursive: true }); // the reset check removed the earlier counts
+  fs.writeFileSync(path.join(DATA, "log/usage/seed.json"), JSON.stringify({ models: Object.fromEntries(require("./models.json").map((m) => [m.id, { llm_calls: 1 }])) }));
   write("working");
   const reporter = start("reporter.js", { FACTORY_FLOOR_URL: floor.url, FACTORY_FLOOR_TOKEN: "ft_secret123", FACTORY_REPORT_TICK_MS: "200", FACTORY_REPORT_BEAT_MS: "1000" });
   await until("heartbeats", () => events.filter((e) => e.type === "heartbeat").length >= 2);
-  assert.deepEqual(events[0].stages, ["plan", "build", "merge", "ship"]);
+  assert.deepEqual(events[0].stages, ["analyze", "plan", "build", "qa", "merge + ship"]);
   assert.equal(events[0].type, "pipeline");
   const beat = events[1];
   assert.equal(beat.auth, "Bearer ft_secret123");
   assert.equal(beat.status, "working");
   assert.equal(beat.now.length, 200);
-  assert.ok(beat.usage.llm_calls > 0 && beat.usage.by_model[0].model === "qwen3-coder-next" && beat.usage.by_model[0].cost_usd === 0);
-  assert.ok(!("cost_usd" in beat.usage.by_model[1]), "unpriced model");
+  assert.ok(beat.usage.llm_calls > 0 && beat.usage.by_model.at(-1).model === "qwen3-coder-next" && beat.usage.by_model.at(-1).cost_usd === 0);
+  assert.ok(!("cost_usd" in beat.usage.by_model[0]), "unpriced model");
 
-  mode = "fail";
+  mode = "stages";
   let seen = events.length;
+  await until("our stages sent again, then the beat", () => events.some((e, i) => events[i - 2]?.rejected && e.type === "heartbeat"));
+  const refused = events.findIndex((e) => e.rejected);
+  assert.ok(events[refused + 1].type === "pipeline" && events[refused + 2].at - events[refused].at < 700, "retried at once, not on the next beat");
+  mode = "fail";
+  seen = events.length;
   await until("beats despite errors", () => events.length > seen + 1);
   mode = "hang";
   seen = events.length;

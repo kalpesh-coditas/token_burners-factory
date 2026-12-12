@@ -10,7 +10,7 @@ const { log } = require("./log.js");
 const MODELS = require("./models.json"); // the first is the default, the rest are fallbacks in order
 const DATA = process.env.FACTORY_DATA || "/data";
 // From the factory file. historyChars keeps a request inside the 131072-token context.
-const LIMITS = { steps: 40, outputLines: 200, readLines: 400, commandMs: 600_000, historyChars: 300_000 };
+const LIMITS = { steps: 40, outputLines: 200, readLines: 400, commandMs: 600_000, silentMs: Number(process.env.FACTORY_MODEL_SILENT_MS || 120_000), fallbackMs: Number(process.env.FACTORY_MODEL_FALLBACK_MS || 120_000), historyChars: 300_000 };
 const SECRETS = [...MODELS.map((m) => m.keyEnv), "FACTORY_GH_TOKEN", "GITHUB_TOKEN", "FACTORY_FLOOR_TOKEN"];
 const RUN_ID = `${Date.now()}-${process.pid}`;
 const usage = { models: {} }; // this process's running totals, per model
@@ -55,6 +55,20 @@ function save(name, value) {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, JSON.stringify(value));
   } catch {} // bookkeeping must never stop the work
+}
+
+// An issue agent's phase (analyze until it says otherwise), judged from the tool it is about to use.
+const QA = /\bci-wait\b|\b(vitest run|playwright test)\b|\b(pnpm|npm)( -r| --filter \S+)?( run)? (test|typecheck|type-check|e2e|build)\b/;
+function notePhase(who, name, args) {
+  if (!/^GH-\d+$/.test(who)) return;
+  const writes = name === "write_file" || name === "edit_file";
+  let phase;
+  if (name === "run_command" && QA.test(args.command)) phase = "qa";
+  else if (writes && !/(^|\/)(\.git|\.factory-context)\//.test(args.path)) phase = "build";
+  // Notes and split issues are planning, but notes are also updated later: never step back to plan.
+  else if (!fs.existsSync(path.join(DATA, "log", "phase", `${who}.json`)) &&
+    ((writes && args.path.endsWith("factory-notes.md")) || (args.method === "POST" && /\/issues$/.test(args.path)))) phase = "plan";
+  if (phase) save(`phase/${who}.json`, phase);
 }
 
 function commandEnv(cwd) {
@@ -153,17 +167,39 @@ async function slot(model, onWait) {
   }
 }
 
+// One file per request in flight, so the web page can show which model is live.
+function markLive(model) {
+  const file = path.join(DATA, "live", `${model.name}.${process.pid}`);
+  try { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, String(process.pid)); } catch {}
+  return () => { try { fs.rmSync(file, { force: true }); } catch {} };
+}
+function liveCount(name) {
+  const dir = path.join(DATA, "live");
+  try { return fs.readdirSync(dir).filter((f) => f.startsWith(`${name}.`) && ownerAlive(path.join(dir, f))).length; } catch { return 0; }
+}
+
 // One streamed chat completion, retried through rate limits and outages.
-async function completeWith(model, attempts, messages, tools, onWait) {
+async function completeWith(model, last, messages, tools, onWait) {
+  let since = 0; // first request; waiting for a slot before it is not failing
   for (let attempt = 1; ; attempt++) {
     let release = () => {};
+    let late; // no reply by the time the model has to be left
+    // A hung request is one that stops sending, not one that is long.
+    const hung = new AbortController();
+    const silent = setTimeout(() => hung.abort(new Error(`model sent nothing for ${LIMITS.silentMs / 1000}s`)), LIMITS.silentMs);
+    silent.unref();
     try {
-      release = await slot(model, onWait);
+      const free = await slot(model, onWait);
+      const unmark = markLive(model);
+      release = () => { unmark(); free(); };
+      silent.refresh(); // waiting for a slot is not silence
+      since ||= Date.now();
+      if (!last) late = setTimeout(() => hung.abort(new Error(`no reply within ${LIMITS.fallbackMs / 1000}s`)), since + LIMITS.fallbackMs - Date.now());
       const res = await fetch(`${process.env.FACTORY_MODEL_URL || model.url}/chat/completions`, {
         method: "POST",
         headers: { "content-type": "application/json", authorization: `Bearer ${process.env[model.keyEnv]}` },
         body: JSON.stringify({ model: model.id, messages, tools, max_tokens: model.maxTokens, stream: true, stream_options: { include_usage: true }, ...model.params }),
-        signal: AbortSignal.timeout(900_000),
+        signal: AbortSignal.any([hung.signal, AbortSignal.timeout(900_000)]),
       });
       if (!res.ok) {
         const error = new Error(`model HTTP ${res.status}: ${(await res.text()).slice(0, 300)}`);
@@ -176,11 +212,13 @@ async function completeWith(model, attempts, messages, tools, onWait) {
       let buffer = "", finish = null, lastPing = Date.now();
       const decoder = new TextDecoder();
       for await (const chunk of res.body) {
+        silent.refresh();
         buffer += decoder.decode(chunk, { stream: true });
         const lines = buffer.split("\n");
         buffer = lines.pop();
         for (const line of lines) {
           if (!line.startsWith("data:") || line.includes("[DONE]")) continue;
+          clearTimeout(late); // it is answering; keep-alive comments do not count
           const data = JSON.parse(line.slice(5));
           if (data.usage) {
             const total = (usage.models[model.id] ||= Object.fromEntries(COUNTS.map((key) => [key, 0])));
@@ -208,11 +246,16 @@ async function completeWith(model, attempts, messages, tools, onWait) {
       return { reply, finish };
     } catch (error) {
       release(); // do not hold a slot while backing off
-      if (error.fatal || attempt >= attempts) throw error;
+      const left = since + LIMITS.fallbackMs - Date.now();
+      if (error.fatal || (last ? attempt >= 8 : left <= 0)) throw error;
       log("model", `retry ${attempt}: ${error.message.slice(0, 200)}`);
       onWait(`model retry ${attempt}`);
-      await sleep(1000 * (error.retryAfter || Math.min(60, 2 ** attempt)));
+      const wait = 1000 * (error.retryAfter || Math.min(60, 2 ** attempt));
+      await sleep(last ? wait : Math.min(wait, left));
+      if (!last && Date.now() >= since + LIMITS.fallbackMs) throw error;
     } finally {
+      clearTimeout(silent);
+      clearTimeout(late);
       release();
     }
   }
@@ -227,7 +270,7 @@ async function complete(messages, tools, onWait) {
   for (const [i, model] of order.entries()) {
     const last = i === order.length - 1;
     try {
-      return await completeWith(model, last ? 8 : 4, messages, tools, onWait);
+      return await completeWith(model, last, messages, tools, onWait);
     } catch (error) {
       if (last) throw error;
       down.set(model.id, Date.now() + 300_000);
@@ -283,7 +326,8 @@ async function runAgent({ messages, cwd, extraTools = [], extraTool, onEvent = (
         const summary = `${name} ${(args.command || args.path || args.method || "").slice(0, 200)}`;
         log(who, `> ${summary}`);
         onEvent(summary, usage);
-        result = extraTools.some((t) => t.function.name === name) ? await extraTool(name, args) : await localTool(name, args, cwd);
+        notePhase(who, name, args);
+        result =extraTools.some((t) => t.function.name === name) ? await extraTool(name, args) : await localTool(name, args, cwd);
       } catch (error) {
         result = `error: ${error.message}${finish === "length" ? " (your reply was cut off; write a smaller file)" : ""}`;
         call.function.arguments = "{}"; // never send malformed JSON back to the model
@@ -295,7 +339,7 @@ async function runAgent({ messages, cwd, extraTools = [], extraTool, onEvent = (
   return "step limit reached";
 }
 
-module.exports = { runAgent, runCommand, usageByModel, MODELS };
+module.exports = { runAgent, runCommand, usageByModel, liveCount, usage, MODELS };
 
 if (require.main === module) {
   const send = (message) => process.stdout.write(`${JSON.stringify(message)}\n`);
@@ -305,6 +349,11 @@ if (require.main === module) {
 
   // GitHub calls go back to token_burners, which holds the token. Comments are marked as the factory's own.
   const githubTool = (name, args) => new Promise((resolve) => {
+    // The model sometimes writes `body` as a JSON string, or leaves it out. GitHub needs an object.
+    if (typeof args.body === "string") try { args.body = JSON.parse(args.body); } catch {}
+    if (/^(POST|PATCH)$/i.test(args.method) && (typeof args.body !== "object" || !args.body)) {
+      return resolve('error: nothing was sent because `body` is missing or is not a JSON object. Call again with it, e.g. to open a pull request: {"title": "...", "head": "issue-1", "base": "main", "body": "Closes #1"}');
+    }
     if (args.method === "POST" && typeof args.body?.body === "string") args.body.body += "\n\n<!-- factory -->";
     const id = nextId++;
     waiting.set(id, (result) => resolve(result?.output ?? JSON.stringify(result)));
@@ -326,7 +375,8 @@ if (require.main === module) {
     if (method === "initialize") return send({ id, result: {} });
     if (method === "thread/start") {
       cwd = params.cwd;
-      githubTools = (params.dynamicTools || []).map((t) => fn(t.name, t.description, t.inputSchema.properties, t.inputSchema.required));
+      githubTools = (params.dynamicTools || []).map(({ name, description, inputSchema: { properties, required } }) =>
+        fn(name, description, properties.body ? { ...properties, body: { type: "object", description: "JSON request body, required for POST and PATCH." } } : properties, required));
       return send({ id, result: { thread: { id: `thread-${RUN_ID}` } } });
     }
     if (method !== "turn/start") return;

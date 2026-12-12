@@ -11,6 +11,7 @@ services:
     environment:
       FACTORY_THERIX_KEY: ${FACTORY_THERIX_KEY:-}
       NVIDIA_API_KEY: ${NVIDIA_API_KEY:-}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
       FACTORY_GH_TOKEN: ${FACTORY_GH_TOKEN:-}
       TARGET_REPO: ${TARGET_REPO:-}
       # Factory Floor heartbeat. Leave the URL empty until the real run starts.

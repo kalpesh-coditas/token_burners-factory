@@ -1,11 +1,12 @@
 [
   {
-    "name": "coder",
-    "id": "qwen3-coder-next",
-    "url": "https://tokens.therixai.com/v1",
-    "keyEnv": "FACTORY_THERIX_KEY",
-    "maxTokens": 8192,
-    "free": true
+    "name": "kimi",
+    "id": "moonshotai/kimi-k3.1-pro",
+    "url": "https://integrate.api.nvidia.com/v1",
+    "keyEnv": "NVIDIA_API_KEY",
+    "maxTokens": 16384,
+    "maxConcurrent": 3,
+    "params": { "reasoning_effort": "low" }
   },
   {
     "name": "super120",
@@ -13,7 +14,48 @@
     "url": "https://integrate.api.nvidia.com/v1",
     "keyEnv": "NVIDIA_API_KEY",
     "maxTokens": 16384,
-    "maxConcurrent": 2,
+    "maxConcurrent": 3,
     "params": { "temperature": 1, "top_p": 0.95, "chat_template_kwargs": { "enable_thinking": true } }
+  },
+  {
+    "name": "deepseek",
+    "id": "deepseek/deepseek-v4.1-flash",
+    "url": "https://openrouter.ai/api/v1",
+    "keyEnv": "OPENROUTER_API_KEY",
+    "maxTokens": 8192,
+    "maxConcurrent": 3
+  },
+  {
+    "name": "glm",
+    "id": "z-ai/glm-5.3-flash",
+    "url": "https://openrouter.ai/api/v1",
+    "keyEnv": "OPENROUTER_API_KEY",
+    "maxTokens": 8192,
+    "maxConcurrent": 3
+  },
+  {
+    "name": "muse",
+    "id": "meta/muse-ember",
+    "url": "https://openrouter.ai/api/v1",
+    "keyEnv": "OPENROUTER_API_KEY",
+    "maxTokens": 8192,
+    "maxConcurrent": 3
+  },
+  {
+    "name": "qwen35b",
+    "id": "qwen/qwen4-35b-a3b",
+    "url": "https://openrouter.ai/api/v1",
+    "keyEnv": "OPENROUTER_API_KEY",
+    "maxTokens": 8192,
+    "maxConcurrent": 3
+  },
+  {
+    "name": "coder",
+    "id": "qwen3-coder-next",
+    "url": "https://tokens.therixai.com/v1",
+    "keyEnv": "FACTORY_THERIX_KEY",
+    "maxTokens": 8192,
+    "maxConcurrent": 3,
+    "free": true
   }
 ]

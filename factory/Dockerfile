@@ -1,5 +1,12 @@
 FROM node:22-bookworm-slim AS node
 
+# The web page is React, bundled here so the browser loads nothing from the internet.
+FROM node AS ui
+WORKDIR /ui
+RUN npm install --no-audit --no-fund react@19 react-dom@19 esbuild@0.25
+COPY factory/app.jsx .
+RUN npx esbuild app.jsx --bundle --minify --jsx=automatic --define:process.env.NODE_ENV='"production"' --outfile=app.bundle.js
+
 FROM elixir:1.19-otp-28
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
@@ -20,6 +27,7 @@ RUN mix local.hex --force && mix local.rebar --force && mix setup && mix build
 
 RUN useradd -m factory && mkdir -p /data/log /data/workspaces /data/manager && chown -R factory /data
 COPY factory/*.js factory/*.json factory/ui.html /opt/factory/
+COPY --from=ui /ui/app.bundle.js /opt/factory/
 COPY factory/WORKFLOW.md /etc/factory/WORKFLOW.md
 COPY factory/entrypoint.sh /usr/local/bin/factory-entrypoint
 COPY factory/ci-wait /usr/local/bin/ci-wait
