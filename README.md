@@ -12,6 +12,11 @@ _In this [demo video](https://player.vimeo.com/video/1186371009?h=5626e4b899), t
 > [!WARNING]
 > token_burners is a low-key engineering preview for testing in trusted environments.
 
+## Factory
+
+To run token_burners as a software factory on your own private repo, see the
+[factory guide](factory/README.md).
+
 ## Running token_burners
 
 ### Requirements
