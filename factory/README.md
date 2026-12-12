@@ -1,6 +1,6 @@
 # Factory
 
-Symphony, set up as a software factory for one private GitHub repo, on `qwen3-coder-next`.
+token_burners, set up as a software factory for one private GitHub repo, on `qwen3-coder-next`.
 
 ## Start
 
@@ -27,7 +27,7 @@ label again.
 | --- | --- |
 | Dashboard | http://localhost:4000 |
 | JSON status | http://localhost:4000/api/v1/state |
-| Symphony log | `factory/.factory/log/symphony.log*` |
+| token_burners log | `factory/.factory/log/token_burners.log*` |
 | Status every 180s | `factory/.factory/log/status.log` |
 | Agent transcripts (commands and replies) | `factory/.factory/sessions/` |
 | Container output | `docker compose -f factory/docker-compose.yml logs factory` |
@@ -45,7 +45,7 @@ label again.
 `max_concurrent` is covered by running one agent. `requests_per_minute` is not throttled: a rejected turn fails
 the run, which is retried with backoff.
 
-Not applied, because Symphony or Codex has no equivalent: `max_tokens`, run time and token budgets, the `super120`
+Not applied, because token_burners or Codex has no equivalent: `max_tokens`, run time and token budgets, the `super120`
 fallback (the file does not define it), question timeout (it waits for your answer), `cache`,
 `engine`, and the `github` fork and PR block (work goes straight to `main`).
 

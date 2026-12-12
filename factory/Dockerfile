@@ -14,8 +14,8 @@ RUN apt-get update \
  && playwright install --with-deps chromium \
  && chmod -R a+rwX /ms-playwright
 
-COPY elixir /opt/symphony
-WORKDIR /opt/symphony
+COPY elixir /opt/token_burners
+WORKDIR /opt/token_burners
 RUN mix local.hex --force && mix local.rebar --force && mix setup && mix build
 
 RUN useradd -m factory && mkdir -p /data/log /data/workspaces && chown -R factory /data

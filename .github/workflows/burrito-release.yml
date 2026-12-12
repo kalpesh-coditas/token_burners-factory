@@ -70,7 +70,7 @@ jobs:
           sed -i -E 's/(version: "[^"]+)"/\1-nightly"/' mix.exs
 
       - name: Build Burrito executable
-        run: BURRITO_TARGET=${{ matrix.target }} MIX_ENV=prod mise exec zig@0.15.2 -- mix release symphony --overwrite
+        run: BURRITO_TARGET=${{ matrix.target }} MIX_ENV=prod mise exec zig@0.15.2 -- mix release token_burners --overwrite
 
       - name: Stage release assets
         env:
@@ -84,9 +84,9 @@ jobs:
             version="${GITHUB_SHA::7}"
           fi
 
-          artifact="symphony-${version}-${{ matrix.target }}"
+          artifact="token_burners-${version}-${{ matrix.target }}"
           mkdir -p dist
-          cp "burrito_out/symphony_${{ matrix.target }}" "dist/$artifact"
+          cp "burrito_out/token_burners_${{ matrix.target }}" "dist/$artifact"
           cd dist
 
           sha256sum "$artifact" > "$artifact.sha256"
@@ -129,12 +129,12 @@ jobs:
           chmod +x "$artifact"
 
           set +e
-          output="$(SYMPHONY_INSTALL_DIR="$RUNNER_TEMP/symphony-install" "$artifact" 2>&1)"
+          output="$(TOKEN_BURNERS_INSTALL_DIR="$RUNNER_TEMP/token_burners-install" "$artifact" 2>&1)"
           status=$?
           set -e
 
           test "$status" -eq 1
-          grep -F "This Symphony implementation is a low key engineering preview." <<<"$output"
+          grep -F "This token_burners implementation is a low key engineering preview." <<<"$output"
 
   release:
     if: inputs.nightly || startsWith(github.ref, 'refs/tags/v')
@@ -162,9 +162,9 @@ jobs:
           printf 'Build of main at %s. Built on pushes to main; may contain unreleased changes.\n' "$GITHUB_SHA" > "$RUNNER_TEMP/nightly-notes.md"
           if gh release view nightly >/dev/null 2>&1; then
             gh release upload nightly dist/*/* --clobber
-            gh release edit nightly --title "Symphony nightly" --notes-file "$RUNNER_TEMP/nightly-notes.md" --prerelease --latest=false
+            gh release edit nightly --title "token_burners nightly" --notes-file "$RUNNER_TEMP/nightly-notes.md" --prerelease --latest=false
           else
-            gh release create nightly dist/*/* --verify-tag --title "Symphony nightly" --notes-file "$RUNNER_TEMP/nightly-notes.md" --prerelease --latest=false
+            gh release create nightly dist/*/* --verify-tag --title "token_burners nightly" --notes-file "$RUNNER_TEMP/nightly-notes.md" --prerelease --latest=false
           fi
 
       - name: Create or update GitHub release

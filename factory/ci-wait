@@ -31,7 +31,7 @@ async function get(path) {
       return;
     }
     if (!runs.length && i >= 8) { process.exitCode = 2; return console.log(`NO CI RUN for ${sha}`); }
-    console.log('waiting for CI'); // output keeps Symphony's stall timer alive
+    console.log('waiting for CI'); // output keeps token_burners's stall timer alive
     await new Promise((r) => setTimeout(r, 15000));
   }
   process.exitCode = 3;

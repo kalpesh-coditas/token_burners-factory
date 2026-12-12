@@ -9,7 +9,7 @@ name = "Therix"
 base_url = "https://tokens.therixai.com/v1"
 env_key = "FACTORY_THERIX_KEY"
 wire_api = "responses"
-# A turn that still fails (rate limit, bad key, outage) fails the run; Symphony retries it with backoff.
+# A turn that still fails (rate limit, bad key, outage) fails the run; token_burners retries it with backoff.
 request_max_retries = 6
 stream_max_retries = 6
 stream_idle_timeout_ms = 600000
@@ -17,3 +17,15 @@ stream_idle_timeout_ms = 600000
 [shell_environment_policy]
 inherit = "all"
 exclude = ["FACTORY_THERIX_KEY"]
+
+# Sub-agents confuse turn tracking and send concurrent requests; the rest the model or endpoint cannot use.
+[agents]
+enabled = false
+
+[features]
+goals = false
+view_image = false
+unbounded_connection_retries = false
+
+[tools]
+experimental_request_user_input = { enabled = false }
