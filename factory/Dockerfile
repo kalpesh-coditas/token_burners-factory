@@ -22,6 +22,7 @@ RUN useradd -m factory && mkdir -p /data/log /data/workspaces && chown -R factor
 COPY factory/WORKFLOW.md /etc/factory/WORKFLOW.md
 COPY factory/codex.toml /home/factory/.codex/config.toml
 COPY factory/entrypoint.sh /usr/local/bin/factory-entrypoint
-RUN chown -R factory /home/factory/.codex && chmod +x /usr/local/bin/factory-entrypoint
+COPY factory/ci-wait /usr/local/bin/ci-wait
+RUN chown -R factory /home/factory/.codex && chmod +x /usr/local/bin/factory-entrypoint /usr/local/bin/ci-wait
 USER factory
 ENTRYPOINT ["factory-entrypoint"]

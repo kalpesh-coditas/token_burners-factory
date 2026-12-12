@@ -1496,6 +1496,44 @@ defmodule SymphonyElixir.AppServerTest do
     end
   end
 
+  test "app server treats a turn/completed with a failed status as an error" do
+    test_root = Path.join(System.tmp_dir!(), "symphony-elixir-app-server-failed-turn-#{System.unique_integer([:positive])}")
+
+    try do
+      workspace_root = Path.join(test_root, "workspaces")
+      workspace = Path.join(workspace_root, "MT-FAILED")
+      codex_binary = Path.join(test_root, "fake-codex")
+      File.mkdir_p!(workspace)
+
+      File.write!(codex_binary, """
+      #!/bin/sh
+      count=0
+      while IFS= read -r _line; do
+        count=$((count + 1))
+        case "$count" in
+          1) printf '%s\\n' '{"id":1,"result":{}}' ;;
+          2) ;;
+          3) printf '%s\\n' '{"id":2,"result":{"thread":{"id":"thread-failed"}}}' ;;
+          4)
+            printf '%s\\n' '{"id":3,"result":{"turn":{"id":"turn-failed"}}}'
+            printf '%s\\n' '{"method":"turn/completed","params":{"turn":{"status":"failed"}}}'
+            ;;
+          *) exit 0 ;;
+        esac
+      done
+      """)
+
+      File.chmod!(codex_binary, 0o755)
+      write_workflow_file!(Workflow.workflow_file_path(), workspace_root: workspace_root, codex_command: "#{codex_binary} app-server")
+
+      issue = %Issue{id: "issue-failed", identifier: "MT-FAILED", title: "Failed turn", state: "In Progress"}
+
+      assert {:error, {:turn_failed, _params}} = AppServer.run(workspace, "Fail", issue)
+    after
+      File.rm_rf(test_root)
+    end
+  end
+
   test "app server launches over ssh for remote workers" do
     test_root =
       Path.join(

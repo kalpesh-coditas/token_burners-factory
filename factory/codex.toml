@@ -9,7 +9,7 @@ name = "Therix"
 base_url = "https://tokens.therixai.com/v1"
 env_key = "FACTORY_THERIX_KEY"
 wire_api = "responses"
-# Retries cover the endpoint's 30 requests/minute limit.
+# A turn that still fails (rate limit, bad key, outage) fails the run; Symphony retries it with backoff.
 request_max_retries = 6
 stream_max_retries = 6
 stream_idle_timeout_ms = 600000

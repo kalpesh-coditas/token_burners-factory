@@ -1,0 +1,39 @@
+#!/usr/bin/env node
+// Wait for CI on HEAD; print GREEN, or the log around the failure.
+const { execSync } = require('node:child_process');
+const { readFileSync } = require('node:fs');
+const sh = (c) => execSync(c).toString().trim();
+const token = readFileSync(`${process.env.HOME}/.git-credentials`, 'utf8').match(/x-access-token:(.*)@/)[1];
+const repo = sh('git remote get-url origin').match(/github\.com\/(.+?)(\.git)?$/)[1];
+const sha = sh('git rev-parse HEAD');
+async function get(path) {
+  const res = await fetch(`https://api.github.com/repos/${repo}/actions/${path}`, { headers: { Authorization: `Bearer ${token}` } });
+  if (!res.ok) throw new Error(`GitHub ${res.status} on ${path}`);
+  return res;
+}
+(async () => {
+  for (let i = 0; i < 80; i++) { // 80 x 15s = 20 minutes
+    const { workflow_runs: runs } = await (await get(`runs?head_sha=${sha}`)).json();
+    if (runs.length && runs.every((r) => r.status === 'completed')) {
+      const bad = runs.filter((r) => r.conclusion !== 'success');
+      if (!bad.length) return console.log(`CI GREEN ${sha}`);
+      process.exitCode = 1;
+      for (const run of bad) {
+        console.log(`CI FAILED ${run.name}: ${run.conclusion}`);
+        const { jobs } = await (await get(`runs/${run.id}/jobs`)).json();
+        for (const job of jobs.filter((j) => j.conclusion === 'failure')) {
+          const log = await (await get(`jobs/${job.id}/logs`)).text();
+          const at = log.lastIndexOf('##[error]');
+          const end = at < 0 ? log.length : at + 500;
+          console.log(`--- job ${job.name}\n${log.slice(Math.max(0, end - 6000), end)}`);
+        }
+      }
+      return;
+    }
+    if (!runs.length && i >= 8) { process.exitCode = 2; return console.log(`NO CI RUN for ${sha}`); }
+    console.log('waiting for CI'); // output keeps Symphony's stall timer alive
+    await new Promise((r) => setTimeout(r, 15000));
+  }
+  process.exitCode = 3;
+  console.log('CI TIMEOUT');
+})();

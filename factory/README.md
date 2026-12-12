@@ -29,6 +29,7 @@ label again.
 | JSON status | http://localhost:4000/api/v1/state |
 | Symphony log | `factory/.factory/log/symphony.log*` |
 | Status every 180s | `factory/.factory/log/status.log` |
+| Agent transcripts (commands and replies) | `factory/.factory/sessions/` |
 | Container output | `docker compose -f factory/docker-compose.yml logs factory` |
 
 ## Settings from the team factory file
@@ -37,17 +38,19 @@ label again.
 | --- | --- |
 | provider `therix`, model `qwen3-coder-next`, `context`, `tool_output_max_lines` (as a token limit) | `codex.toml` |
 | `max_parallel_agents`, `agent_max_steps` (as turns per run) | `WORKFLOW.md` front matter |
-| `task_max_builder_runs`, review, CI and question limits, UI start timeout | `WORKFLOW.md` prompt |
+| `task_max_builder_runs` | `WORKFLOW.md` `before_run` hook (enforced) |
+| review, CI and question limits, UI start timeout | `WORKFLOW.md` prompt |
 | `status.every_seconds`, `post_to_github_issue: false` | `entrypoint.sh`, prompt |
 
-`requests_per_minute` is covered by retries and `max_concurrent` by running one agent.
+`max_concurrent` is covered by running one agent. `requests_per_minute` is not throttled: a rejected turn fails
+the run, which is retried with backoff.
 
 Not applied, because Symphony or Codex has no equivalent: `max_tokens`, run time and token budgets, the `super120`
 fallback (the file does not define it), question timeout (it waits for your answer), `cache`,
 `engine`, and the `github` fork and PR block (work goes straight to `main`).
 
-Prompt limits are instructions to the model, not enforced. An issue that stays open and labeled
-keeps running, so watch the dashboard.
+An issue is paused (comment posted, label removed) after 5 runs without finishing; runs that fail on model
+errors count too. The other limits in the prompt are instructions to the model, not enforced.
 
 ## Security
 

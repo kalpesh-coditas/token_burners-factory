@@ -17,6 +17,7 @@ services:
       - "127.0.0.1:4000:4000"
     volumes:
       - ./.factory/log:/data/log
+      - ./.factory/sessions:/home/factory/.codex/sessions
       - workspaces:/data/workspaces
     depends_on:
       db:
