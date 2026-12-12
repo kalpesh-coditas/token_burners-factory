@@ -44,34 +44,104 @@ flowchart TB
   reporter -->|"every 15s"| floor
 ```
 
-## Set up (once)
+## Set up from scratch
 
-You need Docker Desktop, a private GitHub repo for your app, and a Therix key.
+On Windows, run every command in this guide in PowerShell. Git Bash rewrites paths such as `/opt/...` and breaks
+some of them.
 
-1. Create a [fine-grained GitHub token](https://github.com/settings/personal-access-tokens) for
-   the repos the factory may work in: **Contents**, **Issues**, **Pull requests** and **Workflows** = read and write,
-   **Actions** = read.
-2. Copy the settings file and fill it in:
+### 1. Install the tools
+
+Install [Git](https://git-scm.com/downloads) and [Docker Desktop](https://www.docker.com/products/docker-desktop/),
+then start Docker Desktop. Node, Elixir, PostgreSQL and Chromium come inside the images, which take about 5 GB of disk.
+Ports 8080 and 4000 must be free. Check that Docker is running:
+
+```bash
+docker info
+docker compose version
+```
+
+### 2. Get the code
+
+```bash
+git clone https://github.com/kalpesh-coditas/token_burners-factory.git
+cd token_burners-factory
+```
+
+Run all later commands from this folder.
+
+### 3. Create the repo your app is built in
+
+This is a separate repo from the factory. [Create a private one](https://github.com/new) with a README, so that it has
+a `main` branch. Issues and GitHub Actions must be on (they are by default); CI uses your account's Actions minutes.
+
+### 4. Create a GitHub token
+
+Create a [fine-grained token](https://github.com/settings/personal-access-tokens) with access to only the repos the
+factory may work in, and these repository permissions:
+
+| Permission | Access |
+| --- | --- |
+| Contents, Issues, Pull requests, Workflows | Read and write |
+| Actions | Read |
+
+If an organisation owns the repo, choose it as the token's resource owner. It may have to approve the token.
+
+### 5. Fill in the settings
+
+```bash
+cp factory/.env.example factory/.env
+```
+
+Open `factory/.env` and set:
+
+| Setting | Needed | Value |
+| --- | --- | --- |
+| `FACTORY_THERIX_KEY` | yes | your Therix team key; the factory does not start without it |
+| `FACTORY_GH_TOKEN` | yes | the token from step 4 |
+| `TARGET_REPO` | yes | `owner/repo` from step 3 (replace the example value) |
+| `NVIDIA_API_KEY` | recommended | from [build.nvidia.com](https://build.nvidia.com), for the main model and first fallback |
+| `OPENROUTER_API_KEY` | no | from [openrouter.ai](https://openrouter.ai/settings/keys), for four more fallbacks |
+| `FACTORY_FLOOR_URL`, `FACTORY_FLOOR_TOKEN` | no | leave empty until the real run, see [Heartbeat](#heartbeat-to-factory-floor) |
+
+With only the Therix key, everything runs on `qwen3-coder-next`. Never commit `factory/.env` or paste its keys into an
+issue.
+
+### 6. Start it
+
+```bash
+docker compose -f factory/docker-compose.yml up -d --build
+```
+
+The first build downloads everything and takes several minutes; later ones are much faster.
+
+### 7. Check that it works
+
+1. Both `factory` and `db` should be `Up`:
 
    ```bash
-   cp factory/.env.example factory/.env
+   docker compose -f factory/docker-compose.yml ps
    ```
 
-   | Setting | Value |
-   | --- | --- |
-   | `FACTORY_THERIX_KEY` | your model key |
-   | `FACTORY_GH_TOKEN` | the token from step 1 |
-   | `TARGET_REPO` | `owner/repo` of your app |
+   If `factory` keeps restarting, `docker compose -f factory/docker-compose.yml logs factory` names the missing setting.
+2. Test the factory's own code, without keys or network. It ends with `ALL CHECKS PASSED`:
 
-Never commit `factory/.env` or paste its keys into an issue.
+   ```bash
+   docker run --rm --entrypoint node factory /opt/factory/selfcheck.js
+   ```
+3. Open **http://localhost:8080**. Under **Models**, each key you filled in shows **set**. The **Live log** should have no
+   `GitHub 401`, `403` or `404` lines.
 
-## Run
+### 8. Build something small first
 
-Run these from the repo root.
+Type a small request on the web page, for example `Add a page that says hello`, and press **Add to this run**. An issue
+appears in your app repo, an agent picks it up within about 30 seconds, and the phases on the page start to move. It is
+finished when the page says **Done** and the code is on `main`. If it stops on the way, see [Problems](#problems).
+
+## Start and stop
 
 | Do this | Command |
 | --- | --- |
-| Start, or apply changes | `docker compose -f factory/docker-compose.yml up -d --build` |
+| Start, or apply changes (also to `.env`) | `docker compose -f factory/docker-compose.yml up -d --build` |
 | Stop | `docker compose -f factory/docker-compose.yml down` |
 | Stop and delete workspaces | `docker compose -f factory/docker-compose.yml down -v` |
 
@@ -210,6 +280,8 @@ docker compose -f factory/docker-compose.yml down -v
 rm -rf factory/.factory/log
 ```
 
+In PowerShell the second command is `Remove-Item -Recurse -Force factory/.factory/log`.
+
 The first `done` is your finish time. A new prompt after that clears it until the next `done`.
 `human_interventions` counts your answers and every prompt after the first; add anything you fix by
 hand with `FACTORY_MANUAL_INTERVENTIONS`.
@@ -237,16 +309,15 @@ hand with `FACTORY_MANUAL_INTERVENTIONS`.
 | Tools inside the container | `Dockerfile` |
 | App repo | `TARGET_REPO` and the token in `.env` |
 
-Check the factory's own code without keys or network:
-
-```bash
-docker run --rm --entrypoint node factory /opt/factory/selfcheck.js
-```
+After a rebuild, run the self-check from [step 7](#7-check-that-it-works) again.
 
 ## Problems
 
 | Symptom | Cause and fix |
 | --- | --- |
+| `factory` keeps restarting | A required setting is missing in `factory/.env`. `docker compose -f factory/docker-compose.yml logs factory` names it. |
+| `port is already allocated` on start | Another program uses port 8080 or 4000. Stop it, then start again. |
+| `Cannot find module '...Git/opt/factory/...'` | You are in Git Bash on Windows. Use PowerShell. |
 | `GitHub 403` or `404` in the log | The token lacks a permission or access to `TARGET_REPO`. |
 | `GitHub 401` in the log | The token is wrong or expired. |
 | An issue is not picked up | It needs the `factory` label and must be open. |
