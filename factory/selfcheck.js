@@ -104,6 +104,28 @@ async function checkAgent(modelUrl) {
   console.log("ok agent: tools, hidden secrets, per-issue database, tests, usage, fallback model, failed turn");
 }
 
+// Five agents at once on the capped fallback model: never more than two requests in flight.
+async function checkModelCap() {
+  let inFlight = 0, most = 0, served = 0;
+  const slow = await serve(async (req, res) => {
+    most = Math.max(most, ++inFlight);
+    await sleep(700);
+    inFlight--;
+    served++;
+    res.writeHead(200, { "content-type": "text/event-stream" });
+    res.end(`data: ${JSON.stringify({ choices: [{ delta: { content: "ok" }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`);
+  });
+  const run = `require(${JSON.stringify(path.join(__dirname, "agent.js"))}).runAgent({ messages: [], cwd: ${JSON.stringify(root)} }).then(() => process.exit(0), (e) => { console.error(e.message); process.exit(1); })`;
+  const env = { PATH: process.env.PATH, FACTORY_DATA: DATA, FACTORY_MODEL_URL: slow.url, NVIDIA_API_KEY: "n" };
+  const codes = await Promise.all([1, 2, 3, 4, 5].map(() => new Promise((done) => spawn("node", ["-e", run], { env, stdio: "inherit" }).on("exit", done))));
+  assert.deepEqual(codes, [0, 0, 0, 0, 0]);
+  assert.equal(served, 5);
+  assert.equal(most, 2, "no more than two requests to super120 at once");
+  assert.deepEqual(fs.readdirSync(path.join(DATA, "locks")), [], "slots released");
+  console.log("ok model cap: five agents, at most two super120 requests at once");
+  slow.server.close();
+}
+
 async function checkManagerAndUi(modelUrl) {
   // A real local repository with two branches that conflict.
   const bare = path.join(root, "origin.git");
@@ -177,7 +199,7 @@ async function checkManagerAndUi(modelUrl) {
   const rebound = await new Promise((r) => http.get({ port, path: "/api/log", headers: { host: "evil.example" } }, (res) => r(res.statusCode)));
   assert.equal(rebound, 403);
   const page = await (await fetch(`${base}/api/state`)).json();
-  assert.deepEqual(page.models.map((m) => [m.name, m.role, m.ready]), [["coder", "default", true], ["super120", "fallback", false]]);
+  assert.deepEqual(page.models.map((m) => [m.name, m.role, m.ready]), [["coder", "default", true], ["super120", "fallback, max 2 at once", false]]);
   assert.ok(page.models[0].llm_calls > 0 && page.models[1].llm_calls > 0, "usage per model");
   const logged = await (await fetch(`${base}/api/log?offset=0`)).json();
   assert.match(logged.text, /\[manager\] merged pull request 9/);
@@ -229,6 +251,7 @@ async function checkReporter() {
 (async () => {
   const { server, url } = await serve(model);
   await checkAgent(url);
+  await checkModelCap();
   await checkManagerAndUi(url);
   await checkReporter();
   server.close();

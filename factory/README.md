@@ -93,7 +93,7 @@ unclear, when it used 5 runs without finishing, or when a pull request failed to
 | Name | Model | Key in `factory/.env` | Used |
 | --- | --- | --- | --- |
 | coder | `qwen3-coder-next` (Therix) | `FACTORY_THERIX_KEY` | by default |
-| super120 | `nvidia/nemotron-3.5-super-vl-120b-a12b` (NVIDIA) | `NVIDIA_API_KEY` | when coder fails, for 5 minutes |
+| super120 | `nvidia/nemotron-3.5-super-vl-120b-a12b` (NVIDIA) | `NVIDIA_API_KEY` | when coder fails, for 5 minutes; at most 2 requests at once |
 
 The web page lists them with their calls and tokens. `super120` is skipped until its key is set.
 

@@ -13,6 +13,7 @@
     "url": "https://integrate.api.nvidia.com/v1",
     "keyEnv": "NVIDIA_API_KEY",
     "maxTokens": 16384,
+    "maxConcurrent": 2,
     "params": { "temperature": 1, "top_p": 0.95, "chat_template_kwargs": { "enable_thinking": true } }
   }
 ]

@@ -126,10 +126,39 @@ function trim(messages) {
   }
 }
 
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const ownerAlive = (file) => {
+  try { process.kill(Number(fs.readFileSync(file, "utf8")), 0); return true; } catch (error) { return error.code !== "ESRCH"; }
+};
+
+// At most model.maxConcurrent requests to a model at once, across all agent processes, using lock files.
+async function slot(model, onWait) {
+  if (!model.maxConcurrent) return () => {};
+  const dir = path.join(DATA, "locks");
+  fs.mkdirSync(dir, { recursive: true });
+  for (let waited = 0; ; waited++) {
+    for (let i = 0; i < model.maxConcurrent; i++) {
+      const file = path.join(dir, `${model.name}.${i}`);
+      try {
+        fs.writeFileSync(file, String(process.pid), { flag: "wx" });
+        let held = true;
+        return () => { if (held) fs.rmSync(file, { force: true }); held = false; };
+      } catch (error) {
+        if (error.code !== "EEXIST") throw error;
+        if (!ownerAlive(file)) fs.rmSync(file, { force: true }); // its agent was killed
+      }
+    }
+    if (waited % 30 === 0) onWait(`waiting for a free ${model.name} slot`);
+    await sleep(1000);
+  }
+}
+
 // One streamed chat completion, retried through rate limits and outages.
 async function completeWith(model, attempts, messages, tools, onWait) {
   for (let attempt = 1; ; attempt++) {
+    let release = () => {};
     try {
+      release = await slot(model, onWait);
       const res = await fetch(`${process.env.FACTORY_MODEL_URL || model.url}/chat/completions`, {
         method: "POST",
         headers: { "content-type": "application/json", authorization: `Bearer ${process.env[model.keyEnv]}` },
@@ -178,10 +207,13 @@ async function completeWith(model, attempts, messages, tools, onWait) {
       if (calls.length) reply.tool_calls = calls.filter(Boolean);
       return { reply, finish };
     } catch (error) {
+      release(); // do not hold a slot while backing off
       if (error.fatal || attempt >= attempts) throw error;
       log("model", `retry ${attempt}: ${error.message.slice(0, 200)}`);
       onWait(`model retry ${attempt}`);
-      await new Promise((r) => setTimeout(r, 1000 * (error.retryAfter || Math.min(60, 2 ** attempt))));
+      await sleep(1000 * (error.retryAfter || Math.min(60, 2 ** attempt)));
+    } finally {
+      release();
     }
   }
 }

@@ -10,6 +10,8 @@ git config --global user.email "factory@localhost"
 export GITHUB_TOKEN="$FACTORY_GH_TOKEN"
 unset FACTORY_GH_TOKEN
 
+rm -rf /data/locks # model slots left by a previous container run
+
 # One log file per session, shown on the web page.
 export FACTORY_SESSION_LOG="/data/log/session-$(date +%Y%m%d-%H%M%S).log"
 : >> "$FACTORY_SESSION_LOG"

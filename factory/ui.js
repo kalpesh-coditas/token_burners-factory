@@ -33,7 +33,7 @@ function models() {
   return MODELS.map((m, i) => ({
     ...used.find((u) => u.model === m.id),
     name: m.name,
-    role: i ? "fallback" : "default",
+    role: (i ? "fallback" : "default") + (m.maxConcurrent ? `, max ${m.maxConcurrent} at once` : ""),
     ready: Boolean(process.env[m.keyEnv]),
     keyEnv: m.keyEnv,
   }));
