@@ -13,7 +13,8 @@ unset FACTORY_GH_TOKEN
 # One log file per session, shown on the web page.
 export FACTORY_SESSION_LOG="/data/log/session-$(date +%Y%m%d-%H%M%S).log"
 : >> "$FACTORY_SESSION_LOG"
-tail -n 0 -F /data/log/token_burners.log.1 2>/dev/null | grep --line-buffered -v ' debug: ' >> "$FACTORY_SESSION_LOG" &
+tail -n 0 -F /data/log/token_burners.log.1 2>/dev/null \
+  | grep --line-buffered -E ' (info|warning|error): ' | grep --line-buffered -vE 'GET /|Sent [0-9]+ in|CONNECTED TO|MOUNT |HANDLE ' >> "$FACTORY_SESSION_LOG" &
 
 # Each helper is its own process and is restarted if it dies; none of them can stop the factory.
 keep() {
