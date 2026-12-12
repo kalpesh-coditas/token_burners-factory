@@ -1,0 +1,38 @@
+name: factory
+
+services:
+  factory:
+    build:
+      context: ..
+      dockerfile: factory/Dockerfile
+    image: factory
+    init: true
+    restart: unless-stopped
+    environment:
+      FACTORY_THERIX_KEY: ${FACTORY_THERIX_KEY:-}
+      FACTORY_GH_TOKEN: ${FACTORY_GH_TOKEN:-}
+      TARGET_REPO: ${TARGET_REPO:-}
+      DATABASE_URL: postgres://app:app@db:5432/app
+    ports:
+      - "127.0.0.1:4000:4000"
+    volumes:
+      - ./.factory/log:/data/log
+      - workspaces:/data/workspaces
+    depends_on:
+      db:
+        condition: service_healthy
+
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: app
+      POSTGRES_DB: app
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "app"]
+      interval: 5s
+      retries: 20
+
+volumes:
+  workspaces:

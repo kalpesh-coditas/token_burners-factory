@@ -1,0 +1,8 @@
+**
+!elixir
+!factory
+elixir/_build
+elixir/deps
+elixir/log
+factory/.env
+factory/.factory

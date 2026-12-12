@@ -1,0 +1,19 @@
+model = "qwen3-coder-next"
+model_provider = "therix"
+model_context_window = 131072
+tool_output_token_limit = 4000
+web_search = "disabled"
+
+[model_providers.therix]
+name = "Therix"
+base_url = "https://tokens.therixai.com/v1"
+env_key = "FACTORY_THERIX_KEY"
+wire_api = "responses"
+# Retries cover the endpoint's 30 requests/minute limit.
+request_max_retries = 6
+stream_max_retries = 6
+stream_idle_timeout_ms = 600000
+
+[shell_environment_policy]
+inherit = "all"
+exclude = ["FACTORY_THERIX_KEY"]
