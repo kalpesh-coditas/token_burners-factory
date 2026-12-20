@@ -4,10 +4,58 @@ Type what you want built on the factory's web page. Agents build it in parallel 
 test it and open pull requests; a main manager merges them and resolves conflicts. It runs on
 `moonshotai/kimi-k3.1-pro`, falling back to super120, four OpenRouter models, then `qwen3-coder-next` from the team factory file, with no third-party agent CLI.
 
+## Local development (no Docker)
+
+For day-to-day fixes, run the factory straight from this checkout. You give a problem statement, pick a repo and
+FE or BE; Claude Code does the work and you get a pull request back. Nothing is merged for you.
+
+Needs [Node 22+](https://nodejs.org), Git, the [GitHub CLI](https://cli.github.com) logged in (`gh auth login`) and
+[Claude Code](https://claude.com/claude-code) logged in. No `.env`, Docker, Elixir or model keys.
+
+**Web page.** Once, in the `factory` folder: `npm install`. Then, from the `factory` folder:
+
+```bash
+npm run local
+```
+
+Open **http://localhost:8090**. Type the problem statement, pick the repo (your repos are listed; you can also type
+`owner/name`), choose FE, BE or both and the model, and press **Start**. The job's phases, its live log and finally the
+pull request link appear on the page; **Stop** ends a running job. Jobs on different repos run in parallel; the list
+of jobs is forgotten when the server restarts (their logs stay in `factory/.factory/local/jobs/`).
+
+**Command line.** The same flow without the page:
+
+```bash
+node factory/local.js
+```
+
+It asks for the problem (end with an empty line), the repo (your 30 most recently pushed, or type `owner/name`),
+FE, BE or both, and the model: **Sonnet, high effort** (default) or **Opus, medium effort**. Or pass everything:
+
+```bash
+node factory/local.js --repo owner/name --scope fe --model sonnet --problem-file problem.md
+```
+
+What happens:
+
+1. The repo is cloned once to `factory/.factory/local/repos/` and a new branch `factory/<title>-<time>` is made from
+   its default branch.
+2. Claude Code works through analyze, plan, build, QA (tests per acceptance criterion, type check, lint, build) and
+   review, then commits. It cannot push or use `gh`.
+3. The branch is pushed and CI is awaited. If CI fails, Claude gets the failing log and fixes it, at most 2 times.
+4. A pull request is opened with Claude's description and the CI result, and its link is printed.
+
+Progress is printed as it goes; the full Claude session is in `factory/.factory/local/logs/`. Run one job per repo at
+a time. Tests: `node --test factory/local.test.js`.
+
+Claude runs commands on your own machine, not in a container: only point it at repos you trust.
+
+The rest of this guide is the full factory in Docker: parallel agents, auto-merge and the Factory Floor heartbeat.
+
 ## Architecture
 
-[Picture version](architecture.png). The web page, orchestrator, agents, manager, heartbeat and database
-all run in Docker on your machine. The model and GitHub are outside it.
+[Picture version](architecture.png) (it predates the local issue list). The web page, orchestrator, agents,
+manager, heartbeat, issue list and databases all run in Docker on your machine. The model and GitHub are outside it.
 
 ```mermaid
 flowchart TB
@@ -20,8 +68,8 @@ flowchart TB
     db[("PostgreSQL 17")]
     data[("Saved data<br/>logs, run state, workspaces")]
     reporter["Heartbeat (reporter.js)<br/>separate process"]
+    issues[("Issues (issues.js)<br/>SQLite file")]
   end
-  issues["GitHub issues"]
   pulls["Pull requests and CI"]
   main["main branch"]
   model["kimi-k3.1-pro (NVIDIA)<br/>fallback: super120, OpenRouter, then qwen3-coder-next"]
@@ -72,7 +120,8 @@ Run all later commands from this folder.
 ### 3. Create the repo your app is built in
 
 This is a separate repo from the factory. [Create a private one](https://github.com/new) with a README, so that it has
-a `main` branch. Issues and GitHub Actions must be on (they are by default); CI uses your account's Actions minutes.
+a `main` branch. GitHub Actions must be on (it is by default); CI uses your account's Actions minutes. The factory
+keeps its issues on your machine, not in the repo's Issues tab.
 
 ### 4. Create a GitHub token
 
@@ -81,7 +130,7 @@ factory may work in, and these repository permissions:
 
 | Permission | Access |
 | --- | --- |
-| Contents, Issues, Pull requests, Workflows | Read and write |
+| Contents, Pull requests, Workflows | Read and write |
 | Actions | Read |
 
 If an organisation owns the repo, choose it as the token's resource owner. It may have to approve the token.
@@ -134,7 +183,7 @@ The first build downloads everything and takes several minutes; later ones are m
 ### 8. Build something small first
 
 Type a small request on the web page, for example `Add a page that says hello`, and press **Add to this run**. An issue
-appears in your app repo, an agent picks it up within about 30 seconds, and the phases on the page start to move. It is
+is added to the factory's [issue list](#where-the-issues-are), an agent picks it up within about 30 seconds, and the phases on the page start to move. It is
 finished when the page says **Done** and the code is on `main`. If it stops on the way, see [Problems](#problems).
 
 ## Start and stop
@@ -173,7 +222,21 @@ Users register and sign in, and manage only their own todos.
 pnpm seed loads a demo user.
 ```
 
-(An issue labeled `factory` opened directly on GitHub works too.)
+## Where the issues are
+
+Requests, the issues agents split them into, questions and answers are kept in a SQLite file,
+`factory/.factory/log/issues.db`, not in GitHub's Issues tab. It survives `down` and `down -v`. `issues.js` serves
+it to the factory in GitHub's issue format and passes every other GitHub call (pull requests, CI) on to GitHub.
+Issue numbers count from 1 for each repo. Pull requests say `Factory issue N` and close nothing on GitHub.
+
+Read it from the running container:
+
+```bash
+docker exec factory-factory-1 sqlite3 -header -column /data/log/issues.db "select number, state, labels, title from issues"
+docker exec factory-factory-1 sqlite3 /data/log/issues.db "select number, body from comments order by id"
+```
+
+Delete the file only while the factory is stopped. Issues opened on GitHub are ignored.
 
 ## How a run goes
 
@@ -181,7 +244,7 @@ The web page shows the phase the run has reached: **Analyze**, **Plan**, **Build
 
 ```mermaid
 flowchart TB
-  start(["Your request: a GitHub issue labelled factory"]) --> analyze["Agent reads the request and code,<br/>writes acceptance criteria"]
+  start(["Your request: an issue labelled factory"]) --> analyze["Agent reads the request and code,<br/>writes acceptance criteria"]
   analyze -->|"unclear"| ask["Question on the web page"]
   ask -->|"you answer"| analyze
   analyze --> big{"Whole app or<br/>several features?"}
@@ -306,6 +369,7 @@ hand with `FACTORY_MANUAL_INTERVENTIONS`.
 | Agent step and output limits | top of `agent.js` |
 | What agents are told, the app stack, run limits | `WORKFLOW.md` |
 | Merging and conflict rules | `manager.js` |
+| Where issues are kept | `issues.js` |
 | Tools inside the container | `Dockerfile` |
 | App repo | `TARGET_REPO` and the token in `.env` |
 
@@ -320,7 +384,8 @@ After a rebuild, run the self-check from [step 7](#7-check-that-it-works) again.
 | `Cannot find module '...Git/opt/factory/...'` | You are in Git Bash on Windows. Use PowerShell. |
 | `GitHub 403` or `404` in the log | The token lacks a permission or access to `TARGET_REPO`. |
 | `GitHub 401` in the log | The token is wrong or expired. |
-| An issue is not picked up | It needs the `factory` label and must be open. |
+| An issue is not picked up | It needs the `factory` label and must be open; see [Where the issues are](#where-the-issues-are). |
+| `[issues]` errors in the log | `issues.js` could not open `factory/.factory/log/issues.db`. Check that the folder is writable. |
 | `model retry` lines | The endpoint is busy or rejecting; the agent retries on its own. |
 | Heartbeat shows `[401]` or `failed` | Check the Factory Floor URL and token. The factory keeps running. |
 | Heartbeat shows `not in your stages` repeatedly | Something else is posting with your token. Stop it. |
@@ -344,5 +409,5 @@ cost is reported as 0).
 
 Agents have full access inside the container and can reach the GitHub token, so scope it to the app
 repo only. The model key is hidden from their commands, but code running in the container could still
-find it. The web page and dashboard have no login and are published on localhost only. Secrets are
+find it. Agents can also change the issue list directly. The issue service listens inside the container only. The web page and dashboard have no login and are published on localhost only. Secrets are
 masked in the logs. The Factory Floor token is sent to `FACTORY_FLOOR_URL`, unencrypted if that is an `http` URL.

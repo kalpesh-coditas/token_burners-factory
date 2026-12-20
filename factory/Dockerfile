@@ -16,7 +16,7 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
 # Node toolchain for the app, and a real browser for UI checks.
 ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 RUN apt-get update \
- && apt-get install -y --no-install-recommends git curl ca-certificates postgresql-client \
+ && apt-get install -y --no-install-recommends git curl ca-certificates postgresql-client sqlite3 \
  && npm install -g pnpm@10 playwright@1.66.0 \
  && playwright install --with-deps chromium \
  && chmod -R a+rwX /ms-playwright

@@ -352,7 +352,7 @@ if (require.main === module) {
     // The model sometimes writes `body` as a JSON string, or leaves it out. GitHub needs an object.
     if (typeof args.body === "string") try { args.body = JSON.parse(args.body); } catch {}
     if (/^(POST|PATCH)$/i.test(args.method) && (typeof args.body !== "object" || !args.body)) {
-      return resolve('error: nothing was sent because `body` is missing or is not a JSON object. Call again with it, e.g. to open a pull request: {"title": "...", "head": "issue-1", "base": "main", "body": "Closes #1"}');
+      return resolve('error: nothing was sent because `body` is missing or is not a JSON object. Call again with it, e.g. to open a pull request: {"title": "...", "head": "issue-1", "base": "main", "body": "Factory issue 1"}');
     }
     if (args.method === "POST" && typeof args.body?.body === "string") args.body.body += "\n\n<!-- factory -->";
     const id = nextId++;

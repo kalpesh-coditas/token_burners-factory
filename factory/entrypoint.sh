@@ -41,6 +41,9 @@ keep() {
     sleep 5
   done
 }
+# Issues live in /data/log/issues.db (issues.js); other GitHub calls pass through it.
+export FACTORY_GITHUB_API=http://127.0.0.1:8081
+keep issues.js &
 keep ui.js &
 keep manager.js &
 keep reporter.js &

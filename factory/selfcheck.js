@@ -281,6 +281,53 @@ async function checkManagerAndUi(modelUrl) {
   github.server.close();
 }
 
+// The local issue tracker: issues in SQLite, everything else passed on to GitHub.
+async function checkIssues() {
+  const upstream = [];
+  const github = await serve((req, res, body) => { upstream.push({ method: req.method, url: req.url, auth: req.headers.authorization, body }); send(res, 200, { from: "github" }); });
+  const port = 18081;
+  start("issues.js", { FACTORY_ISSUES_PORT: String(port), FACTORY_UPSTREAM_API: github.url });
+  const base = `http://127.0.0.1:${port}/repos/${REPO}`;
+  const call = async (method, url, body) => {
+    const res = await fetch(base + url, { method, headers: { authorization: "Bearer t", "content-type": "application/json" }, body: body && JSON.stringify(body) });
+    return [res.status, await res.json()];
+  };
+  await until("the issue tracker", () => fetch(`${base}/issues/1`).then(() => true, () => false));
+
+  assert.equal((await call("POST", "/issues", { body: "no title" }))[0], 422);
+  const [code, one] = await call("POST", "/issues", { title: "One", body: "first", labels: ["factory"] });
+  assert.deepEqual([code, one.number, one.state, one.labels], [201, 1, "open", [{ name: "factory" }]]);
+  assert.equal((await call("POST", "/issues", { title: "Two" }))[1].number, 2);
+  assert.equal((await call("POST", "/issues", { title: "Two" }))[1].number, 3);
+  await call("PATCH", "/issues/3", { state: "closed" });
+  assert.deepEqual((await call("GET", "/issues?state=open&sort=created&direction=asc"))[1].map((i) => i.number), [1, 2]);
+  assert.deepEqual((await call("GET", "/issues?state=all&per_page=2&page=2&sort=created&direction=asc"))[1].map((i) => i.number), [3]);
+  assert.deepEqual((await call("GET", "/issues/3"))[1].state_reason, "completed");
+
+  const since = new Date().toISOString();
+  assert.equal((await call("POST", "/issues/1/comments", { body: "Question? <!-- factory -->" }))[0], 201);
+  await call("POST", "/issues/2/comments", { body: "Answer" });
+  const comments = (await call("GET", `/issues/comments?since=${since}`))[1];
+  assert.deepEqual(comments.map((c) => [c.issue_url.split("/").pop(), c.body]), [["1", "Question? <!-- factory -->"], ["2", "Answer"]]);
+  assert.equal((await call("GET", "/issues/1/comments"))[1].length, 1);
+  assert.equal((await call("GET", "/issues?state=open&sort=updated"))[1][0].number, 2, "a comment updates the issue");
+
+  assert.deepEqual((await call("POST", "/issues/1/labels", { labels: ["factory-review", "factory"] }))[1], [{ name: "factory" }, { name: "factory-review" }]);
+  assert.equal((await call("DELETE", "/issues/1/labels/factory"))[0], 200);
+  assert.equal((await call("DELETE", "/issues/1/labels/factory"))[0], 404, "a missing label is 404, as on GitHub");
+  assert.deepEqual((await call("GET", "/issues/1"))[1].labels, [{ name: "factory-review" }]);
+  assert.equal((await call("GET", "/issues/99"))[0], 404);
+  assert.equal((await call("GET", "/issues/1/events"))[0], 404, "issue paths never reach GitHub");
+  assert.equal((await call("GET", "/issues?state=all"))[1].length, 3);
+  assert.deepEqual((await (await fetch(`http://127.0.0.1:${port}/repos/other/app/issues`)).json()), [], "issues are per repo");
+
+  const [proxied, answer] = await call("POST", "/pulls", { title: "t" });
+  assert.deepEqual([proxied, answer], [200, { from: "github" }]);
+  assert.deepEqual(upstream, [{ method: "POST", url: `/repos/${REPO}/pulls`, auth: "Bearer t", body: { title: "t" } }], "only non-issue paths go to GitHub, with the caller's token");
+  console.log("ok issues: stored locally, GitHub-shaped, other paths passed on to GitHub");
+  github.server.close();
+}
+
 async function checkReporter() {
   const events = [];
   let mode = "ok";
@@ -338,6 +385,7 @@ async function checkReporter() {
   await checkAgent(url);
   await checkModelCap();
   await checkManagerAndUi(url);
+  await checkIssues();
   await checkReporter();
   server.close();
   console.log("ALL CHECKS PASSED");

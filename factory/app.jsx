@@ -193,7 +193,7 @@ function PromptForm({ repo }) {
   };
   const submit = (event) => {
     event.preventDefault();
-    if (switching && !window.confirm("Build in another repository?\n\nThe factory restarts and discards its local copies and unpushed work for the current repo. Issues and pull requests on GitHub are left as they are.")) return;
+    if (switching && !window.confirm("Build in another repository?\n\nThe factory restarts and discards its local copies and unpushed work for the current repo. Pull requests on GitHub and the factory's issues for the current repo are left as they are.")) return;
     start("/api/prompt", ({ number, restarting }) =>
       restarting ? `Created issue #${number}. The factory is restarting on that repository and starts in about a minute.` : `Queued as issue #${number}.`);
   };

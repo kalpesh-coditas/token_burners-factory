@@ -1,0 +1,14 @@
+{
+  "name": "factory-local",
+  "private": true,
+  "description": "Web page for the local factory (local.js). The Docker image does not use this file.",
+  "scripts": {
+    "local": "node local-ui.js",
+    "test": "node --test local.test.js"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  }
+}

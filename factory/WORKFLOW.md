@@ -3,6 +3,8 @@ tracker:
   kind: github
   provider:
     repo: $TARGET_REPO
+    # issues.js: issues in the local SQLite file, everything else passed on to GitHub.
+    api_url: http://127.0.0.1:8081
   # Only issues with this label are worked. Removing it pauses an issue.
   required_labels: [factory]
   active_states: [open]
@@ -23,7 +25,7 @@ hooks:
     }
     runs=$(( $(cat .git/factory-runs 2>/dev/null || echo 0) + 1 ))
     if [ "$runs" -gt 5 ]; then
-      api="https://api.github.com/repos/$TARGET_REPO/issues/${PWD##*GH-}"
+      api="$FACTORY_GITHUB_API/repos/$TARGET_REPO/issues/${PWD##*GH-}"
       curl -fsS -H "Authorization: Bearer $GITHUB_TOKEN" "$api/comments" \
         -d '{"body":"Paused after 5 runs without finishing. See the factory log, then add the `factory` label again.\\n\\n<!-- factory -->"}'
       curl -fsS -X DELETE -H "Authorization: Bearer $GITHUB_TOKEN" "$api/labels/factory"
@@ -68,7 +70,7 @@ R = `/repos/{{ issue.native_ref.repo }}`
 - read comments: GET R/issues/{{ issue.id }}/comments, params {"per_page": 100}
 - comment: POST R/issues/{{ issue.id }}/comments, body {"body": "text"}
 - new issue: POST R/issues, body {"title": "...", "body": "...", "labels": ["factory-waiting"]}
-- open pull request: POST R/pulls, body {"title": "...", "head": "issue-{{ issue.id }}", "base": "main", "body": "Closes #{{ issue.id }}"}
+- open pull request: POST R/pulls, body {"title": "...", "head": "issue-{{ issue.id }}", "base": "main", "body": "Factory issue {{ issue.id }}"}
 - add label: POST R/issues/{{ issue.id }}/labels, body {"labels": ["factory-review"]}
 - remove label: DELETE R/issues/{{ issue.id }}/labels/factory
 - close: PATCH R/issues/{{ issue.id }}, body {"state": "closed"}

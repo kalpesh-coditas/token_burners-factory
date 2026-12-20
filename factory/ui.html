@@ -71,8 +71,15 @@
   .sidebar ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
   button.run { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; margin: 0; padding: 10px; text-align: left; font-weight: 400; font-size: 13px; background: var(--bg); color: inherit; border: 1px solid var(--line); overflow-wrap: anywhere; }
   button.run[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  /* Local factory page (local-app.jsx). */
+  .phases.six { grid-template-columns: repeat(6, 1fr); }
+  fieldset { border: 0; padding: 0; margin: 12px 0 0; display: flex; flex-wrap: wrap; gap: 8px 20px; }
+  legend { font-weight: 600; padding: 0; margin-bottom: 4px; }
+  label.choice { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
+  label.choice input { width: auto; margin: 0; }
+  a { color: var(--accent); overflow-wrap: anywhere; }
   @media (max-width: 900px) { .layout { grid-template-columns: minmax(0, 1fr); } .sidebar { position: static; max-height: 220px; } }
-  @media (max-width: 720px) { .phases { grid-template-columns: 1fr 1fr; } .phase:last-child { grid-column: 1 / -1; }.stats { grid-template-columns: 1fr 1fr; } .wide { grid-column: 1 / -1; } }
+  @media (max-width: 720px) { .phases, .phases.six { grid-template-columns: 1fr 1fr; } .phase:last-child { grid-column: 1 / -1; }.stats { grid-template-columns: 1fr 1fr; } .wide { grid-column: 1 / -1; } }
 </style>
 </head>
 <body>

@@ -93,6 +93,8 @@ defmodule TokenBurnersElixir.GitHub.AdapterTest do
     assert {:error, :invalid_github_api_url} =
              GitHubClient.validate_settings(tracker_settings(%{"api_url" => "http://api.github.com"}))
 
+    assert :ok = GitHubClient.validate_settings(tracker_settings(%{"api_url" => "http://127.0.0.1:8081"}))
+
     assert GitHubClient.secret_environment_names(tracker_settings(%{"token" => "$TOKEN_BURNERS_GITHUB_TOKEN"})) == [
              "GITHUB_TOKEN",
              "GH_TOKEN",

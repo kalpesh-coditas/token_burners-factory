@@ -252,7 +252,7 @@ codex:
 
 - Config: use `tracker.kind: github` with required `tracker.provider.repo` in `owner/repo` form,
   optional `token` (defaults to `GITHUB_TOKEN` and accepts `$VAR`), and optional `api_url`
-  (default `https://api.github.com`, HTTPS only). Set explicit `active_states` and
+  (default `https://api.github.com`, HTTPS only, except plain HTTP to `127.0.0.1` or `localhost`). Set explicit `active_states` and
   `terminal_states`; active entries may be `open` and terminal entries may be `closed`.
 - Reads and identity: polling is scoped to the configured repository; `issue.id` is the
   repository issue number, `issue.identifier` is `GH-<number>`, hidden or deleted `404` issues are

@@ -333,6 +333,8 @@ defmodule TokenBurnersElixir.GitHub.Client do
   defp valid_api_url?(value) when is_binary(value) do
     case URI.parse(value) do
       %URI{scheme: "https", host: host} when is_binary(host) -> true
+      # A local stand-in for the issue endpoints (the factory's issues.js) never leaves the machine.
+      %URI{scheme: "http", host: host} when host in ["127.0.0.1", "localhost"] -> true
       _ -> false
     end
   end
